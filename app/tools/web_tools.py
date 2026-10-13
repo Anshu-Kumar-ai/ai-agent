@@ -7,11 +7,42 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import re
+import ipaddress
+import socket
 from typing import Any
 
 from app.tools.base import BaseTool
 from app.core.state.observation import Observation
 
+
+class ValidatingRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Redirect handler that validates each redirect destination before following."""
+    
+    def __init__(self, max_redirects: int, safety_check):
+        self.max_redirects = max_redirects
+        self.safety_check = safety_check
+        self.redirect_count = 0
+    
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if self.redirect_count >= self.max_redirects:
+            raise urllib.error.HTTPError(req.full_url, code, f"Too many redirects ({self.max_redirects})", headers, fp)
+        
+        # Validate the redirect destination
+        from urllib.parse import urlparse
+        parsed = urlparse(newurl)
+        
+        # Check scheme
+        if parsed.scheme not in ('http', 'https'):
+            raise urllib.error.HTTPError(req.full_url, code, f"Redirect to unsupported scheme: {parsed.scheme}", headers, fp)
+        
+        # Validate destination IP
+        if parsed.hostname:
+            safe, reason = self.safety_check(parsed.hostname)
+            if not safe:
+                raise urllib.error.HTTPError(req.full_url, code, f"Redirect to unsafe destination: {reason}", headers, fp)
+        
+        self.redirect_count += 1
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 class HTTPFetchTool(BaseTool):
     """Fetch content from a URL via HTTP/HTTPS."""
@@ -56,11 +87,52 @@ class HTTPFetchTool(BaseTool):
                     return False, "Header keys and values must be strings"
         return True, ""
 
+    @staticmethod
+    def _is_safe_destination(hostname: str) -> tuple[bool, str]:
+        """Check if hostname resolves to a safe (non-private) IP address."""
+        try:
+            # Resolve hostname to IP addresses
+            infos = socket.getaddrinfo(hostname, None, socket.AF_UNSPEC, socket.SOCK_STREAM)
+            for info in infos:
+                ip_str = info[4][0]
+                ip = ipaddress.ip_address(ip_str)
+                
+                # Block loopback
+                if ip.is_loopback:
+                    return False, f"Loopback address not allowed: {ip_str}"
+                
+                # Block private ranges
+                if ip.is_private:
+                    return False, f"Private address not allowed: {ip_str}"
+                
+                # Block link-local
+                if ip.is_link_local:
+                    return False, f"Link-local address not allowed: {ip_str}"
+                
+                # Block multicast
+                if ip.is_multicast:
+                    return False, f"Multicast address not allowed: {ip_str}"
+                
+                # Block reserved
+                if ip.is_reserved:
+                    return False, f"Reserved address not allowed: {ip_str}"
+                
+                # Block unspecified (::, 0.0.0.0)
+                if ip.is_unspecified:
+                    return False, f"Unspecified address not allowed: {ip_str}"
+            
+            return True, ""
+        except socket.gaierror:
+            return False, f"Could not resolve hostname: {hostname}"
+        except Exception as e:
+            return False, f"Error validating destination: {e}"
+
     def execute(self, **kwargs) -> Observation:
         url = kwargs.get("url")
         timeout = kwargs.get("timeout", 30)
         headers = kwargs.get("headers", {})
         max_chars = kwargs.get("max_chars", 50000)
+        max_redirects = kwargs.get("max_redirects", 0)  # Default: no redirects
 
         # Validate URL scheme - only allow http and https
         from urllib.parse import urlparse
@@ -71,29 +143,89 @@ class HTTPFetchTool(BaseTool):
                 metadata={"url": url}
             )
 
+        # SSRF protection: validate destination is not internal/private
+        if parsed.hostname:
+            safe, reason = self._is_safe_destination(parsed.hostname)
+            if not safe:
+                return Observation.create_error(
+                    f"Unsafe destination: {reason}",
+                    metadata={"url": url, "hostname": parsed.hostname}
+                )
+
         # Prepare request
         req = urllib.request.Request(url, headers=headers)
 
-        try:
-            with urllib.request.urlopen(req, timeout=timeout) as response:
-                content = response.read().decode('utf-8', errors='replace')
-                status_code = response.getcode()
-                content_type = response.getheader('Content-Type', '')
-        except urllib.error.HTTPError as e:
-            return Observation.create_error(
-                f"HTTP {e.code}: {e.reason}",
-                metadata={"status_code": e.code, "url": url}
-            )
-        except urllib.error.URLError as e:
-            return Observation.create_error(
-                f"URL error: {e.reason}",
-                metadata={"url": url}
-            )
-        except Exception as e:
-            return Observation.create_error(
-                f"Fetch failed: {e}",
-                metadata={"url": url}
-            )
+        # Handle redirects based on max_redirects parameter
+        if max_redirects <= 0:
+            # Disable redirects completely by using a custom opener
+            class NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+                def http_error_302(self, req, fp, code, msg, headers):
+                    raise urllib.error.HTTPError(req.full_url, code, "Redirect not allowed (HTTP 302)", headers, fp)
+                def http_error_301(self, req, fp, code, msg, headers):
+                    raise urllib.error.HTTPError(req.full_url, code, "Redirect not allowed (HTTP 301)", headers, fp)
+                def http_error_303(self, req, fp, code, msg, headers):
+                    raise urllib.error.HTTPError(req.full_url, code, "Redirect not allowed (HTTP 303)", headers, fp)
+                def http_error_307(self, req, fp, code, msg, headers):
+                    raise urllib.error.HTTPError(req.full_url, code, "Redirect not allowed (HTTP 307)", headers, fp)
+                def http_error_308(self, req, fp, code, msg, headers):
+                    raise urllib.error.HTTPError(req.full_url, code, "Redirect not allowed (HTTP 308)", headers, fp)
+            
+            opener = urllib.request.build_opener(NoRedirectHandler())
+            
+            try:
+                with opener.open(req, timeout=timeout) as response:
+                    content = response.read().decode('utf-8', errors='replace')
+                    status_code = response.getcode()
+                    content_type = response.getheader('Content-Type', '')
+            except urllib.error.HTTPError as e:
+                if e.code in (301, 302, 303, 307, 308):
+                    return Observation.create_error(
+                        f"Redirect not allowed (HTTP {e.code}): {e.reason}",
+                        metadata={"status_code": e.code, "url": url, "redirect_location": e.headers.get("Location", "")}
+                    )
+                return Observation.create_error(
+                    f"HTTP {e.code}: {e.reason}",
+                    metadata={"status_code": e.code, "url": url}
+                )
+            except urllib.error.URLError as e:
+                return Observation.create_error(
+                    f"URL error: {e.reason}",
+                    metadata={"url": url}
+                )
+            except Exception as e:
+                return Observation.create_error(
+                    f"Fetch failed: {e}",
+                    metadata={"url": url}
+                )
+        else:
+            # Limited redirect loop with validation at each step
+            opener = urllib.request.build_opener(ValidatingRedirectHandler(max_redirects, self._is_safe_destination))
+            
+            try:
+                with opener.open(req, timeout=timeout) as response:
+                    content = response.read().decode('utf-8', errors='replace')
+                    status_code = response.getcode()
+                    content_type = response.getheader('Content-Type', '')
+            except urllib.error.HTTPError as e:
+                if e.code in (301, 302, 303, 307, 308):
+                    return Observation.create_error(
+                        f"Redirect not allowed (HTTP {e.code}): {e.reason}",
+                        metadata={"status_code": e.code, "url": url, "redirect_location": e.headers.get("Location", "")}
+                    )
+                return Observation.create_error(
+                    f"HTTP {e.code}: {e.reason}",
+                    metadata={"status_code": e.code, "url": url}
+                )
+            except urllib.error.URLError as e:
+                return Observation.create_error(
+                    f"URL error: {e.reason}",
+                    metadata={"url": url}
+                )
+            except Exception as e:
+                return Observation.create_error(
+                    f"Fetch failed: {e}",
+                    metadata={"url": url}
+                )
 
         # Truncate if needed
         if max_chars > 0 and len(content) > max_chars:
@@ -156,6 +288,15 @@ class WebSearchTool(BaseTool):
                 f"Invalid search URL scheme: {parsed.scheme}",
                 metadata={"url": search_url}
             )
+
+        # SSRF protection: validate destination is not internal/private (defense in depth)
+        if parsed.hostname:
+            safe, reason = HTTPFetchTool._is_safe_destination(parsed.hostname)
+            if not safe:
+                return Observation.create_error(
+                    f"Unsafe destination: {reason}",
+                    metadata={"url": search_url, "hostname": parsed.hostname}
+                )
 
         req = urllib.request.Request(
             search_url,

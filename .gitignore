@@ -59,6 +59,8 @@ test_*.py
 !test_repair_loop.py
 !app/persistence/test_execution_journal.py
 !tests/test_*.py
+!test_url_scheme_validation.py
+!test_monitoring_store_sql_injection.py
 
 # Coverage & reports
 *.md
