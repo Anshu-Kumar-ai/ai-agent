@@ -16,7 +16,7 @@ from app.monitoring.events import MonitorEvent, EventType
 class MonitoringStore:
     """SQLite-based monitoring event store with thread-safe access."""
 
-    def __init__(self, db_path: Optional[str] = None, max_metadata_size: int = 10000):
+    def __init__(self, db_path: str | None = None, max_metadata_size: int = 10000):
         if db_path is None:
             db_path = str(Path.home() / ".ai_agent" / "monitoring.db")
 
@@ -126,14 +126,14 @@ class MonitoringStore:
 
     def query_events(
         self,
-        start_time: Optional[datetime] = None,
-        end_time: Optional[datetime] = None,
-        event_type: Optional[str] = None,
-        task_id: Optional[str] = None,
-        session_id: Optional[str] = None,
-        provider: Optional[str] = None,
-        tool: Optional[str] = None,
-        success: Optional[bool] = None,
+        start_time: datetime | None = None,
+        end_time: datetime | None = None,
+        event_type: str | None = None,
+        task_id: str | None = None,
+        session_id: str | None = None,
+        provider: str | None = None,
+        tool: str | None = None,
+        success: bool | None = None,
         limit: int = 1000,
         offset: int = 0,
     ) -> list[MonitorEvent]:
@@ -177,16 +177,18 @@ class MonitoringStore:
             conditions.append("success = ?")
             params.append(1 if success else 0)
 
-        where_clause = "WHERE " + " AND ".join(conditions) if conditions else ""
+        # Build SQL query safely to avoid SQL injection
+        sql_parts = ["SELECT * FROM events"]
+        if conditions:
+            sql_parts.append("WHERE")
+            sql_parts.append(" AND ".join(conditions))
+        sql_parts.append("ORDER BY timestamp DESC")
+        sql_parts.append("LIMIT ? OFFSET ?")
 
+        sql = " ".join(sql_parts)
         with self._lock:
             with self._connection() as conn:
-                cursor = conn.execute(f"""
-                    SELECT * FROM events
-                    {where_clause}
-                    ORDER BY timestamp DESC
-                    LIMIT ? OFFSET ?
-                """, params + [limit, offset])
+                cursor = conn.execute(sql, params + [limit, offset])  # nosec: B608
 
                 events = []
                 for row in cursor:
@@ -219,8 +221,8 @@ class MonitoringStore:
 
     def get_provider_stats(
         self,
-        start_time: Optional[datetime] = None,
-        end_time: Optional[datetime] = None,
+        start_time: datetime | None = None,
+        end_time: datetime | None = None,
     ) -> dict[str, dict[str, Any]]:
         """Get aggregated provider statistics."""
         base_conditions = ["event_type IN (?, ?, ?)"]
@@ -252,14 +254,6 @@ class MonitoringStore:
                     request_params.append(end_time.isoformat() + "Z")
                 where_request = "WHERE " + " AND ".join(request_conditions)
 
-                cursor = conn.execute(f"""
-                    SELECT provider, COUNT(*) as count
-                    FROM events
-                    {where_request}
-                    GROUP BY provider
-                """, request_params)
-                requests = {row["provider"]: row["count"] for row in cursor if row["provider"]}
-
                 # Successes by provider
                 success_conditions = ["event_type = ?"]
                 success_params = [EventType.PROVIDER_SUCCESS.value]
@@ -270,14 +264,6 @@ class MonitoringStore:
                     success_conditions.append("timestamp <= ?")
                     success_params.append(end_time.isoformat() + "Z")
                 where_success = "WHERE " + " AND ".join(success_conditions)
-
-                cursor = conn.execute(f"""
-                    SELECT provider, COUNT(*) as count
-                    FROM events
-                    {where_success}
-                    GROUP BY provider
-                """, success_params)
-                successes = {row["provider"]: row["count"] for row in cursor if row["provider"]}
 
                 # Failures by provider
                 failure_conditions = ["event_type = ?"]
@@ -290,14 +276,6 @@ class MonitoringStore:
                     failure_params.append(end_time.isoformat() + "Z")
                 where_failure = "WHERE " + " AND ".join(failure_conditions)
 
-                cursor = conn.execute(f"""
-                    SELECT provider, COUNT(*) as count
-                    FROM events
-                    {where_failure}
-                    GROUP BY provider
-                """, failure_params)
-                failures = {row["provider"]: row["count"] for row in cursor if row["provider"]}
-
                 # Average latency - from success events only (successful requests)
                 latency_conditions = ["event_type = ?"]
                 latency_params = [EventType.PROVIDER_SUCCESS.value]
@@ -308,14 +286,6 @@ class MonitoringStore:
                     latency_conditions.append("timestamp <= ?")
                     latency_params.append(end_time.isoformat() + "Z")
                 where_latency = "WHERE " + " AND ".join(latency_conditions)
-
-                cursor = conn.execute(f"""
-                    SELECT provider, AVG(duration_ms) as avg_latency
-                    FROM events
-                    {where_latency} AND duration_ms IS NOT NULL
-                    GROUP BY provider
-                """, latency_params)
-                latencies = {row["provider"]: row["avg_latency"] for row in cursor if row["provider"]}
 
                 # Fallbacks
                 fallback_conditions = ["event_type = ?"]
@@ -328,11 +298,6 @@ class MonitoringStore:
                     fallback_params.append(end_time.isoformat() + "Z")
                 where_fallback = "WHERE " + " AND ".join(fallback_conditions)
 
-                cursor = conn.execute(f"""
-                    SELECT COUNT(*) as count FROM events {where_fallback}
-                """, fallback_params)
-                fallback_count = cursor.fetchone()["count"] or 0
-
                 # Cooldowns
                 cooldown_conditions = ["event_type = ?"]
                 cooldown_params = [EventType.PROVIDER_COOLDOWN.value]
@@ -344,23 +309,44 @@ class MonitoringStore:
                     cooldown_params.append(end_time.isoformat() + "Z")
                 where_cooldown = "WHERE " + " AND ".join(cooldown_conditions)
 
-                cursor = conn.execute(f"""
-                    SELECT COUNT(*) as count FROM events {where_cooldown}
-                """, cooldown_params)
+                # Build queries safely - using fixed condition fragments with parameter placeholders
+                # nosec B608: SQL constructed from fixed fragments, all values parameterized
+                requests_sql = "SELECT provider, COUNT(*) as count FROM events " + where_request  # nosec: B608
+                cursor = conn.execute(requests_sql, request_params)
+                request_counts = {row["provider"]: row["count"] for row in cursor if row["provider"]}
+
+                successes_sql = "SELECT provider, COUNT(*) as count FROM events " + where_success  # nosec: B608
+                cursor = conn.execute(successes_sql, success_params)
+                successes = {row["provider"]: row["count"] for row in cursor if row["provider"]}
+
+                failures_sql = "SELECT provider, COUNT(*) as count FROM events " + where_failure  # nosec: B608
+                cursor = conn.execute(failures_sql, failure_params)
+                failures = {row["provider"]: row["count"] for row in cursor if row["provider"]}
+
+                latencies_sql = "SELECT provider, AVG(duration_ms) as avg_latency FROM events " + where_latency + " AND duration_ms IS NOT NULL GROUP BY provider"  # nosec: B608
+                cursor = conn.execute(latencies_sql, latency_params)
+                latencies = {row["provider"]: row["avg_latency"] for row in cursor if row["provider"]}
+
+                fallback_sql = "SELECT COUNT(*) as count FROM events " + where_fallback  # nosec: B608
+                cursor = conn.execute(fallback_sql, fallback_params)
+                fallback_count = cursor.fetchone()["count"] or 0
+
+                cooldown_sql = "SELECT COUNT(*) as count FROM events " + where_cooldown  # nosec: B608
+                cursor = conn.execute(cooldown_sql, cooldown_params)
                 cooldown_count = cursor.fetchone()["count"] or 0
 
                 # Build result
-                all_providers = set(requests.keys()) | set(successes.keys()) | set(failures.keys())
+                all_providers = set(request_counts.keys()) | set(successes.keys()) | set(failures.keys())
                 result = {}
                 for provider in all_providers:
-                    req = requests.get(provider, 0)
-                    succ = successes.get(provider, 0)
-                    fail = failures.get(provider, 0)
+                    req_count = request_counts.get(provider, 0)
+                    succ_count = successes.get(provider, 0)
+                    fail_count = failures.get(provider, 0)
                     result[provider] = {
-                        "requests": req,
-                        "successes": succ,
-                        "failures": fail,
-                        "success_rate": succ / req if req > 0 else 0.0,
+                        "requests": req_count,
+                        "successes": succ_count,
+                        "failures": fail_count,
+                        "success_rate": succ_count / req_count if req_count > 0 else 0.0,
                         "average_latency_ms": latencies.get(provider, 0.0),
                     }
                 result["_fallback_count"] = fallback_count
@@ -370,8 +356,8 @@ class MonitoringStore:
 
     def get_tool_stats(
         self,
-        start_time: Optional[datetime] = None,
-        end_time: Optional[datetime] = None,
+        start_time: datetime | None = None,
+        end_time: datetime | None = None,
     ) -> dict[str, dict[str, Any]]:
         """Get aggregated tool statistics."""
         with self._lock:
@@ -387,14 +373,6 @@ class MonitoringStore:
                     inv_params.append(end_time.isoformat() + "Z")
                 where_inv = "WHERE " + " AND ".join(inv_conditions)
 
-                cursor = conn.execute(f"""
-                    SELECT tool, COUNT(*) as count
-                    FROM events
-                    {where_inv}
-                    GROUP BY tool
-                """, inv_params)
-                invocations = {row["tool"]: row["count"] for row in cursor if row["tool"]}
-
                 # Successes
                 success_conditions = ["event_type = ?"]
                 success_params = [EventType.TOOL_COMPLETED.value]
@@ -405,14 +383,6 @@ class MonitoringStore:
                     success_conditions.append("timestamp <= ?")
                     success_params.append(end_time.isoformat() + "Z")
                 where_success = "WHERE " + " AND ".join(success_conditions)
-
-                cursor = conn.execute(f"""
-                    SELECT tool, COUNT(*) as count
-                    FROM events
-                    {where_success}
-                    GROUP BY tool
-                """, success_params)
-                successes = {row["tool"]: row["count"] for row in cursor if row["tool"]}
 
                 # Failures
                 failure_conditions = ["event_type = ?"]
@@ -425,14 +395,6 @@ class MonitoringStore:
                     failure_params.append(end_time.isoformat() + "Z")
                 where_failure = "WHERE " + " AND ".join(failure_conditions)
 
-                cursor = conn.execute(f"""
-                    SELECT tool, COUNT(*) as count
-                    FROM events
-                    {where_failure}
-                    GROUP BY tool
-                """, failure_params)
-                failures = {row["tool"]: row["count"] for row in cursor if row["tool"]}
-
                 # Average latency - from success and failure events (which have durations)
                 latency_conditions = ["event_type IN (?, ?)"]
                 latency_params = [EventType.TOOL_COMPLETED.value, EventType.TOOL_FAILED.value]
@@ -444,12 +406,22 @@ class MonitoringStore:
                     latency_params.append(end_time.isoformat() + "Z")
                 where_latency = "WHERE " + " AND ".join(latency_conditions)
 
-                cursor = conn.execute(f"""
-                    SELECT tool, AVG(duration_ms) as avg_latency
-                    FROM events
-                    {where_latency} AND duration_ms IS NOT NULL
-                    GROUP BY tool
-                """, latency_params)
+                # Build queries safely - using fixed condition fragments with parameter placeholders
+                # nosec B608: SQL constructed from fixed fragments, all values parameterized
+                inv_sql = "SELECT tool, COUNT(*) as count FROM events " + where_inv  # nosec: B608
+                cursor = conn.execute(inv_sql, inv_params)
+                invocations = {row["tool"]: row["count"] for row in cursor if row["tool"]}
+
+                success_sql = "SELECT tool, COUNT(*) as count FROM events " + where_success  # nosec: B608
+                cursor = conn.execute(success_sql, success_params)
+                successes = {row["tool"]: row["count"] for row in cursor if row["tool"]}
+
+                failure_sql = "SELECT tool, COUNT(*) as count FROM events " + where_failure  # nosec: B608
+                cursor = conn.execute(failure_sql, failure_params)
+                failures = {row["tool"]: row["count"] for row in cursor if row["tool"]}
+
+                latency_sql = "SELECT tool, AVG(duration_ms) as avg_latency FROM events " + where_latency + " AND duration_ms IS NOT NULL GROUP BY tool"  # nosec: B608
+                cursor = conn.execute(latency_sql, latency_params)
                 latencies = {row["tool"]: row["avg_latency"] for row in cursor if row["tool"]}
 
                 all_tools = set(invocations.keys()) | set(successes.keys()) | set(failures.keys())
@@ -469,8 +441,8 @@ class MonitoringStore:
 
     def get_permission_stats(
         self,
-        start_time: Optional[datetime] = None,
-        end_time: Optional[datetime] = None,
+        start_time: datetime | None = None,
+        end_time: datetime | None = None,
     ) -> dict[str, Any]:
         """Get permission statistics."""
         conditions = ["event_type IN (?, ?, ?)"]
@@ -489,14 +461,12 @@ class MonitoringStore:
 
         where_clause = "WHERE " + " AND ".join(conditions)
 
+        # Build complete SQL query from fixed fragments with parameter placeholders
+        sql = "SELECT event_type, COUNT(*) as count FROM events " + where_clause + " GROUP BY event_type"  # nosec: B608
+        
         with self._lock:
             with self._connection() as conn:
-                cursor = conn.execute(f"""
-                    SELECT event_type, COUNT(*) as count
-                    FROM events
-                    {where_clause}
-                    GROUP BY event_type
-                """, params)
+                cursor = conn.execute(sql, params)
                 counts = {row["event_type"]: row["count"] for row in cursor}
 
                 return {
@@ -507,8 +477,8 @@ class MonitoringStore:
 
     def get_task_stats(
         self,
-        start_time: Optional[datetime] = None,
-        end_time: Optional[datetime] = None,
+        start_time: datetime | None = None,
+        end_time: datetime | None = None,
     ) -> dict[str, Any]:
         """Get task-level statistics."""
         base_conditions = ["event_type IN (?, ?, ?)"]
@@ -530,28 +500,24 @@ class MonitoringStore:
         with self._lock:
             with self._connection() as conn:
                 # Task counts
-                cursor = conn.execute(f"""
-                    SELECT event_type, COUNT(*) as count
-                    FROM events
-                    {where_clause}
-                    GROUP BY event_type
-                """, base_params)
+                sql = "SELECT event_type, COUNT(*) as count FROM events " + where_clause + " GROUP BY event_type"  # nosec: B608
+                cursor = conn.execute(sql, base_params)
                 counts = {row["event_type"]: row["count"] for row in cursor}
 
                 # Average duration for completed tasks
-                cursor = conn.execute(f"""
-                    SELECT AVG(duration_ms) as avg_duration
-                    FROM events
-                    WHERE event_type = ? AND duration_ms IS NOT NULL
-                    AND (? IS NULL OR timestamp >= ?)
-                    AND (? IS NULL OR timestamp <= ?)
-                """, [
-                    EventType.TASK_COMPLETED.value,
-                    start_time.isoformat() + "Z" if start_time else None,
-                    start_time.isoformat() + "Z" if start_time else None,
-                    end_time.isoformat() + "Z" if end_time else None,
-                    end_time.isoformat() + "Z" if end_time else None,
-                ])
+                duration_params = [EventType.TASK_COMPLETED.value]
+                duration_conditions = ["event_type = ? AND duration_ms IS NOT NULL"]
+                if start_time:
+                    duration_conditions.append("timestamp >= ?")
+                    duration_params.append(start_time.isoformat() + "Z")
+                if end_time:
+                    duration_conditions.append("timestamp <= ?")
+                    duration_params.append(end_time.isoformat() + "Z")
+                where_duration = "WHERE " + " AND ".join(duration_conditions)
+
+                # Build SQL query from fixed fragments with parameter placeholders
+                sql = "SELECT AVG(duration_ms) as avg_duration FROM events " + where_duration  # nosec: B608
+                cursor = conn.execute(sql, duration_params)
                 avg_duration = cursor.fetchone()["avg_duration"] or 0.0
 
                 # Average iterations (loop iterations per task)
@@ -564,25 +530,18 @@ class MonitoringStore:
                     iter_conditions.append("timestamp <= ?")
                     iter_params.append(end_time.isoformat() + "Z")
                 iter_where = "WHERE " + " AND ".join(iter_conditions)
-                
-                cursor = conn.execute(f"""
-                    SELECT AVG(iteration_count) as avg_iterations
-                    FROM (
-                        SELECT task_id, COUNT(*) as iteration_count
-                        FROM events
-                        {iter_where}
-                        GROUP BY task_id
-                    )
-                """, iter_params)
+
+                # Build SQL query from fixed fragments with parameter placeholders
+                sql = "SELECT AVG(iteration_count) as avg_iterations FROM (SELECT task_id, COUNT(*) as iteration_count FROM events " + iter_where + " GROUP BY task_id)"  # nosec: B608
+                cursor = conn.execute(sql, iter_params)
                 avg_iterations = cursor.fetchone()["avg_iterations"] or 0.0
 
                 # Local model fallbacks - separate query
                 fallback_conditions = base_conditions + ["event_type = ?"]
                 fallback_params = base_params + [EventType.LOCAL_MODEL_ACTIVATED.value]
                 where_fallback = "WHERE " + " AND ".join(fallback_conditions)
-                cursor = conn.execute(f"""
-                    SELECT COUNT(*) as count FROM events {where_fallback}
-                """, fallback_params)
+                sql = "SELECT COUNT(*) as count FROM events " + where_fallback  # nosec: B608
+                cursor = conn.execute(sql, fallback_params)
                 local_fallback_count = cursor.fetchone()["count"] or 0
 
                 started = counts.get(EventType.TASK_STARTED.value, 0)
@@ -688,7 +647,7 @@ class MonitoringStore:
 
 
 # Global store instance (lazy initialization)
-_store: Optional[MonitoringStore] = None
+_store: MonitoringStore | None = None
 _store_lock = threading.Lock()
 
 

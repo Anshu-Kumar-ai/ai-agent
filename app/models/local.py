@@ -19,6 +19,12 @@ class LocalModel(BaseModel):
     def _ollama_running(self) -> bool:
         try:
             from urllib.request import urlopen
+            from urllib.parse import urlparse
+
+            # Validate URL scheme before making request
+            parsed = urlparse(self.OLLAMA_URL)
+            if parsed.scheme not in ('http', 'https'):
+                return False
 
             with urlopen(
                 f"{self.OLLAMA_URL}/api/tags",

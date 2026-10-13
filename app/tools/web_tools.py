@@ -62,6 +62,15 @@ class HTTPFetchTool(BaseTool):
         headers = kwargs.get("headers", {})
         max_chars = kwargs.get("max_chars", 50000)
 
+        # Validate URL scheme - only allow http and https
+        from urllib.parse import urlparse
+        parsed = urlparse(url)
+        if parsed.scheme not in ('http', 'https'):
+            return Observation.create_error(
+                f"'url' must use http or https scheme, got: {parsed.scheme}",
+                metadata={"url": url}
+            )
+
         # Prepare request
         req = urllib.request.Request(url, headers=headers)
 
@@ -138,6 +147,15 @@ class WebSearchTool(BaseTool):
 
         # Use DuckDuckGo HTML as a free search fallback
         search_url = f"https://html.duckduckgo.com/html/?q={urllib.parse.quote(query)}"
+
+        # Validate URL scheme - only allow http and https (defense in depth)
+        from urllib.parse import urlparse
+        parsed = urlparse(search_url)
+        if parsed.scheme not in ('http', 'https'):
+            return Observation.create_error(
+                f"Invalid search URL scheme: {parsed.scheme}",
+                metadata={"url": search_url}
+            )
 
         req = urllib.request.Request(
             search_url,
