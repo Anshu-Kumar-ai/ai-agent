@@ -6,16 +6,170 @@ Provides safe HTTP operations and web search capabilities.
 import urllib.error
 import urllib.parse
 import urllib.request
+import http.client
+import ssl
 import re
 import ipaddress
 import socket
-from typing import Any
+from typing import Any, Optional
 
 from app.tools.base import BaseTool
 from app.core.state.observation import Observation
 
 
+
+
+class PinnedHTTPConnection:
+    """HTTP/HTTPS connection that connects to a validated IP while preserving hostname verification.
+    
+    This prevents DNS rebinding by resolving the hostname once during validation,
+    then connecting directly to the validated IP address while preserving:
+    - TLS SNI (server_hostname)
+    - HTTP Host header
+    - Certificate verification against the original hostname
+    """
+    
+    def __init__(self, hostname: str, port: int, timeout: float = 30.0):
+        self.hostname = hostname
+        self.port = port
+        self.timeout = timeout
+        self._validated_ips = None
+    
+    def validate_and_pin(self) -> tuple[bool, str]:
+        """Validate destination and store resolved IPs for connection.
+        Returns (is_safe, error_message)."""
+        try:
+            # Resolve hostname to IP addresses (both IPv4 and IPv6)
+            infos = socket.getaddrinfo(
+                self.hostname, self.port, socket.AF_UNSPEC, socket.SOCK_STREAM
+            )
+            self._validated_ips = []
+            for info in infos:
+                ip_str = info[4][0]
+                family = info[0]
+                ip = ipaddress.ip_address(ip_str)
+                
+                # Check all safety properties
+                if ip.is_loopback:
+                    return False, f"Loopback address not allowed: {ip_str}"
+                if ip.is_private:
+                    return False, f"Private address not allowed: {ip_str}"
+                if ip.is_link_local:
+                    return False, f"Link-local address not allowed: {ip_str}"
+                if ip.is_multicast:
+                    return False, f"Multicast address not allowed: {ip_str}"
+                if ip.is_reserved:
+                    return False, f"Reserved address not allowed: {ip_str}"
+                if ip.is_unspecified:
+                    return False, f"Unspecified address not allowed: {ip_str}"
+                
+                self._validated_ips.append((family, ip_str, info[4][1] if len(info[4]) > 1 else self.port))
+            
+            if not self._validated_ips:
+                return False, f"No valid addresses resolved for {self.hostname}"
+            
+            return True, ""
+        except socket.gaierror:
+            return False, f"Could not resolve hostname: {self.hostname}"
+        except Exception as e:
+            return False, f"Error validating destination: {e}"
+    
+    def _create_ssl_context(self) -> ssl.SSLContext:
+        """Create SSL context with proper certificate verification."""
+        context = ssl.create_default_context()
+        context.check_hostname = True
+        context.verify_mode = ssl.CERT_REQUIRED
+        return context
+    
+    def _connect_to_ip(self, family: int, ip: str, port: int) -> ssl.SSLSocket:
+        """Establish TLS connection to specific IP with SNI set to original hostname."""
+        sock = socket.socket(family, socket.SOCK_STREAM)
+        sock.settimeout(self.timeout)
+        sock.connect((ip, port))
+        
+        context = self._create_ssl_context()
+        # Wrap socket with TLS, using original hostname for SNI and cert verification
+        ssock = context.wrap_socket(sock, server_hostname=self.hostname)
+        return ssock
+    
+    def _make_request(self, method: str, path: str, headers: dict, body: bytes | None = None) -> http.client.HTTPResponse:
+        """Make HTTP request using pinned connection."""
+        if not self._validated_ips:
+            raise RuntimeError("Must call validate_and_pin() before making request")
+        
+        last_error = None
+        
+        # Try each validated IP until one works
+        for family, ip, port in self._validated_ips:
+            try:
+                ssock = self._connect_to_ip(family, ip, port)
+                
+                # Create HTTP connection over the pinned socket
+                if family == socket.AF_INET6:
+                    conn = http.client.HTTPSConnection(self.hostname, port, timeout=self.timeout)
+                else:
+                    conn = http.client.HTTPSConnection(self.hostname, port, timeout=self.timeout)
+                
+                conn.sock = ssock
+                
+                # Ensure Host header is set correctly
+                request_headers = dict(headers)
+                request_headers.setdefault('Host', self.hostname)
+                
+                conn.request(method, path, body=body, headers=request_headers)
+                response = conn.getresponse()
+                return response
+                
+            except Exception as e:
+                last_error = e
+                continue
+        
+        raise last_error or RuntimeError(f"Failed to connect to any validated IP for {self.hostname}")
+    
+    def request(self, method: str, path: str, headers: dict, body: bytes | None = None) -> tuple[int, dict, bytes]:
+        """Execute request and return (status_code, headers_dict, body_bytes)."""
+        response = self._make_request(method, path, headers, body)
+        
+        status_code = response.status
+        response_headers = dict(response.getheaders())
+        response_body = response.read()
+        
+        response.close()
+        return status_code, response_headers, response_body
+
+
+def make_pinned_request(url: str, method: str = "GET", headers: dict | None = None, 
+                        body: bytes | None = None, timeout: float = 30.0) -> tuple[int, dict, bytes]:
+    """High-level function to make a connection-pinned HTTP request.
+    
+    Returns (status_code, headers_dict, body_bytes).
+    Raises on validation failure or connection error.
+    """
+    from urllib.parse import urlparse
+    parsed = urlparse(url)
+    
+    if parsed.scheme not in ('http', 'https'):
+        raise ValueError(f"Unsupported scheme: {parsed.scheme}")
+    
+    hostname = parsed.hostname
+    port = parsed.port or (443 if parsed.scheme == 'https' else 80)
+    path = parsed.path or '/'
+    if parsed.query:
+        path += '?' + parsed.query
+    
+    conn = PinnedHTTPConnection(hostname, port, timeout)
+    safe, error = conn.validate_and_pin()
+    if not safe:
+        raise ValueError(f"SSRF protection: {error}")
+    
+    request_headers = dict(headers) if headers else {}
+    request_headers.setdefault('User-Agent', 'Mozilla/5.0 (compatible; Hermes Agent)')
+    
+    return conn.request(method, path, request_headers, body)
+
+
 class ValidatingRedirectHandler(urllib.request.HTTPRedirectHandler):
+
     """Redirect handler that validates each redirect destination before following."""
     
     def __init__(self, max_redirects: int, safety_check):
@@ -143,89 +297,51 @@ class HTTPFetchTool(BaseTool):
                 metadata={"url": url}
             )
 
-        # SSRF protection: validate destination is not internal/private
-        if parsed.hostname:
-            safe, reason = self._is_safe_destination(parsed.hostname)
-            if not safe:
-                return Observation.create_error(
-                    f"Unsafe destination: {reason}",
-                    metadata={"url": url, "hostname": parsed.hostname}
-                )
-
         # Prepare request
-        req = urllib.request.Request(url, headers=headers)
+        req_headers = dict(headers)
+        req_headers.setdefault('User-Agent', 'Mozilla/5.0 (compatible; Hermes Agent)')
 
-        # Handle redirects based on max_redirects parameter
-        if max_redirects <= 0:
-            # Disable redirects completely by using a custom opener
-            class NoRedirectHandler(urllib.request.HTTPRedirectHandler):
-                def http_error_302(self, req, fp, code, msg, headers):
-                    raise urllib.error.HTTPError(req.full_url, code, "Redirect not allowed (HTTP 302)", headers, fp)
-                def http_error_301(self, req, fp, code, msg, headers):
-                    raise urllib.error.HTTPError(req.full_url, code, "Redirect not allowed (HTTP 301)", headers, fp)
-                def http_error_303(self, req, fp, code, msg, headers):
-                    raise urllib.error.HTTPError(req.full_url, code, "Redirect not allowed (HTTP 303)", headers, fp)
-                def http_error_307(self, req, fp, code, msg, headers):
-                    raise urllib.error.HTTPError(req.full_url, code, "Redirect not allowed (HTTP 307)", headers, fp)
-                def http_error_308(self, req, fp, code, msg, headers):
-                    raise urllib.error.HTTPError(req.full_url, code, "Redirect not allowed (HTTP 308)", headers, fp)
-            
-            opener = urllib.request.build_opener(NoRedirectHandler())
-            
-            try:
-                with opener.open(req, timeout=timeout) as response:
-                    content = response.read().decode('utf-8', errors='replace')
-                    status_code = response.getcode()
-                    content_type = response.getheader('Content-Type', '')
-            except urllib.error.HTTPError as e:
-                if e.code in (301, 302, 303, 307, 308):
-                    return Observation.create_error(
-                        f"Redirect not allowed (HTTP {e.code}): {e.reason}",
-                        metadata={"status_code": e.code, "url": url, "redirect_location": e.headers.get("Location", "")}
-                    )
-                return Observation.create_error(
-                    f"HTTP {e.code}: {e.reason}",
-                    metadata={"status_code": e.code, "url": url}
+        try:
+            if max_redirects <= 0:
+                # No redirects - use connection-pinning for single request
+                status_code, response_headers, content_bytes = make_pinned_request(
+                    url, method="GET", headers=req_headers, timeout=timeout
                 )
-            except urllib.error.URLError as e:
-                return Observation.create_error(
-                    f"URL error: {e.reason}",
-                    metadata={"url": url}
+                content = content_bytes.decode('utf-8', errors='replace')
+                content_type = response_headers.get('Content-Type', '')
+            else:
+                # With redirects - need to handle manually with validation at each step
+                status_code, response_headers, content = self._execute_with_validated_redirects(
+                    url, req_headers, timeout, max_chars, max_redirects
                 )
-            except Exception as e:
-                return Observation.create_error(
-                    f"Fetch failed: {e}",
-                    metadata={"url": url}
-                )
-        else:
-            # Limited redirect loop with validation at each step
-            opener = urllib.request.build_opener(ValidatingRedirectHandler(max_redirects, self._is_safe_destination))
-            
-            try:
-                with opener.open(req, timeout=timeout) as response:
-                    content = response.read().decode('utf-8', errors='replace')
-                    status_code = response.getcode()
-                    content_type = response.getheader('Content-Type', '')
-            except urllib.error.HTTPError as e:
-                if e.code in (301, 302, 303, 307, 308):
-                    return Observation.create_error(
-                        f"Redirect not allowed (HTTP {e.code}): {e.reason}",
-                        metadata={"status_code": e.code, "url": url, "redirect_location": e.headers.get("Location", "")}
-                    )
-                return Observation.create_error(
-                    f"HTTP {e.code}: {e.reason}",
-                    metadata={"status_code": e.code, "url": url}
-                )
-            except urllib.error.URLError as e:
-                return Observation.create_error(
-                    f"URL error: {e.reason}",
-                    metadata={"url": url}
-                )
-            except Exception as e:
-                return Observation.create_error(
-                    f"Fetch failed: {e}",
-                    metadata={"url": url}
-                )
+                content_type = response_headers.get('Content-Type', '')
+
+        except ValueError as e:
+            # SSRF validation failure
+            return Observation.create_error(
+                str(e),
+                metadata={"url": url}
+            )
+        except TimeoutError:
+            return Observation.create_error(
+                f"Request timeout after {timeout}s",
+                metadata={"url": url}
+            )
+        except ssl.SSLError as e:
+            return Observation.create_error(
+                f"TLS error: {e}",
+                metadata={"url": url}
+            )
+        except ConnectionError as e:
+            return Observation.create_error(
+                f"Connection error: {e}",
+                metadata={"url": url}
+            )
+        except Exception as e:
+            return Observation.create_error(
+                f"Fetch failed: {e}",
+                metadata={"url": url}
+            )
 
         # Truncate if needed
         if max_chars > 0 and len(content) > max_chars:
@@ -244,6 +360,65 @@ class HTTPFetchTool(BaseTool):
                 "size": len(content),
             }
         )
+
+    def _execute_with_validated_redirects(self, url: str, headers: dict, 
+                                           timeout: float, max_chars: int, 
+                                           max_redirects: int) -> tuple[int, dict, str]:
+        """Execute request with validated redirects.
+        
+        Manually follows redirects up to max_redirects, validating each destination
+        before connecting. Uses connection-pinning for each hop.
+        """
+        from urllib.parse import urlparse, urljoin
+        
+        current_url = url
+        redirect_count = 0
+        
+        while redirect_count <= max_redirects:
+            parsed = urlparse(current_url)
+            
+            # Validate redirect destination
+            safe, reason = self._is_safe_destination(parsed.hostname)
+            if not safe:
+                raise ValueError(f"Redirect to unsafe destination: {reason}")
+            
+            if parsed.scheme not in ('http', 'https'):
+                raise ValueError(f"Redirect to unsupported scheme: {parsed.scheme}")
+            
+            # Make request to validated destination
+            try:
+                status_code, response_headers, content_bytes = make_pinned_request(
+                    current_url, method="GET", headers=headers, timeout=timeout
+                )
+            except ValueError as e:
+                raise ValueError(f"SSRF protection on redirect: {e}")
+            
+            content = content_bytes.decode('utf-8', errors='replace')
+            content_type = response_headers.get('Content-Type', '')
+            
+            # Check for redirect
+            if status_code in (301, 302, 303, 307, 308):
+                location = response_headers.get('Location')
+                if not location:
+                    # No location header, return current response
+                    break
+                
+                # Resolve relative redirects
+                next_url = urljoin(current_url, location)
+                
+                redirect_count += 1
+                if redirect_count > max_redirects:
+                    raise ValueError(f"Too many redirects ({max_redirects})")
+                
+                # Update headers for redirect (remove host, it will be set by make_pinned_request)
+                # Follow redirect
+                current_url = next_url
+                continue
+            
+            # Not a redirect, return response
+            break
+        
+        return status_code, response_headers, content
 
 
 class WebSearchTool(BaseTool):
@@ -298,17 +473,40 @@ class WebSearchTool(BaseTool):
                     metadata={"url": search_url, "hostname": parsed.hostname}
                 )
 
-        req = urllib.request.Request(
-            search_url,
-            headers={'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'}
-        )
+        req_headers = {
+            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
+        }
 
         try:
-            with urllib.request.urlopen(req, timeout=15) as response:
-                html = response.read().decode('utf-8', errors='replace')
+            # Use connection-pinning for search request (no redirects for search)
+            status_code, response_headers, content_bytes = make_pinned_request(
+                search_url, method="GET", headers=req_headers, timeout=15
+            )
+            html = content_bytes.decode('utf-8', errors='replace')
+        except ValueError as e:
+            return Observation.create_error(
+                str(e),
+                metadata={"url": search_url}
+            )
+        except TimeoutError:
+            return Observation.create_error(
+                "Search request timeout after 15s",
+                metadata={"url": search_url}
+            )
+        except ssl.SSLError as e:
+            return Observation.create_error(
+                f"TLS error: {e}",
+                metadata={"url": search_url}
+            )
+        except ConnectionError as e:
+            return Observation.create_error(
+                f"Connection error: {e}",
+                metadata={"url": search_url}
+            )
         except Exception as e:
             return Observation.create_error(
-                f"Search failed: {e}"
+                f"Search failed: {e}",
+                metadata={"url": search_url}
             )
 
         # Check for CAPTCHA/challenge page
