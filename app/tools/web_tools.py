@@ -44,29 +44,38 @@ class PinnedHTTPConnection:
                 self.hostname, self.port, socket.AF_UNSPEC, socket.SOCK_STREAM
             )
             self._validated_ips = []
+            last_error = None
             for info in infos:
                 ip_str = info[4][0]
                 family = info[0]
                 ip = ipaddress.ip_address(ip_str)
                 
-                # Check all safety properties
+                # Check all safety properties - skip invalid IPs but continue checking others
                 if ip.is_loopback:
-                    return False, f"Loopback address not allowed: {ip_str}"
+                    last_error = f"Loopback address not allowed: {ip_str}"
+                    continue  # Skip this IP, check others
                 if ip.is_private:
-                    return False, f"Private address not allowed: {ip_str}"
+                    last_error = f"Private address not allowed: {ip_str}"
+                    continue  # Skip this IP, check others
                 if ip.is_link_local:
-                    return False, f"Link-local address not allowed: {ip_str}"
+                    last_error = f"Link-local address not allowed: {ip_str}"
+                    continue  # Skip this IP, check others
                 if ip.is_multicast:
-                    return False, f"Multicast address not allowed: {ip_str}"
+                    last_error = f"Multicast address not allowed: {ip_str}"
+                    continue  # Skip this IP, check others
                 if ip.is_reserved:
-                    return False, f"Reserved address not allowed: {ip_str}"
+                    last_error = f"Reserved address not allowed: {ip_str}"
+                    continue  # Skip this IP, check others
                 if ip.is_unspecified:
-                    return False, f"Unspecified address not allowed: {ip_str}"
+                    last_error = f"Unspecified address not allowed: {ip_str}"
+                    continue  # Skip this IP, check others
                 
-                self._validated_ips.append((family, ip_str, info[4][1] if len(info[4]) > 1 else self.port))
+                # Use the original port (self.port) for connections, not the port from sockaddr
+                # which can be 0 in mock/test scenarios
+                self._validated_ips.append((family, ip_str, self.port))
             
             if not self._validated_ips:
-                return False, f"No valid addresses resolved for {self.hostname}"
+                return False, f"No valid addresses resolved for {self.hostname}" + (f" ({last_error})" if last_error else "")
             
             return True, ""
         except socket.gaierror:
@@ -92,8 +101,11 @@ class PinnedHTTPConnection:
         ssock = context.wrap_socket(sock, server_hostname=self.hostname)
         return ssock
     
-    def _make_request(self, method: str, path: str, headers: dict, body: bytes | None = None) -> http.client.HTTPResponse:
-        """Make HTTP request using pinned connection."""
+    def _make_request(self, method: str, path: str, headers: dict, body: bytes | None = None, use_tls: bool = True) -> http.client.HTTPResponse:
+        """Make HTTP/HTTPS request using pinned connection.
+        
+        The Host header should already be set in headers by make_pinned_request().
+        """
         if not self._validated_ips:
             raise RuntimeError("Must call validate_and_pin() before making request")
         
@@ -102,19 +114,22 @@ class PinnedHTTPConnection:
         # Try each validated IP until one works
         for family, ip, port in self._validated_ips:
             try:
-                ssock = self._connect_to_ip(family, ip, port)
-                
-                # Create HTTP connection over the pinned socket
-                if family == socket.AF_INET6:
+                if use_tls:
+                    ssock = self._connect_to_ip(family, ip, port)
+                    
+                    # Create HTTPS connection over the pinned socket
                     conn = http.client.HTTPSConnection(self.hostname, port, timeout=self.timeout)
+                    conn.sock = ssock
                 else:
-                    conn = http.client.HTTPSConnection(self.hostname, port, timeout=self.timeout)
+                    # Plain HTTP connection
+                    sock = socket.socket(family, socket.SOCK_STREAM)
+                    sock.settimeout(self.timeout)
+                    sock.connect((ip, port))
+                    conn = http.client.HTTPConnection(self.hostname, port, timeout=self.timeout)
+                    conn.sock = sock
                 
-                conn.sock = ssock
-                
-                # Ensure Host header is set correctly
+                # Use headers as-is (Host header already set by make_pinned_request)
                 request_headers = dict(headers)
-                request_headers.setdefault('Host', self.hostname)
                 
                 conn.request(method, path, body=body, headers=request_headers)
                 response = conn.getresponse()
@@ -126,9 +141,9 @@ class PinnedHTTPConnection:
         
         raise last_error or RuntimeError(f"Failed to connect to any validated IP for {self.hostname}")
     
-    def request(self, method: str, path: str, headers: dict, body: bytes | None = None) -> tuple[int, dict, bytes]:
+    def request(self, method: str, path: str, headers: dict, body: bytes | None = None, use_tls: bool = True) -> tuple[int, dict, bytes]:
         """Execute request and return (status_code, headers_dict, body_bytes)."""
-        response = self._make_request(method, path, headers, body)
+        response = self._make_request(method, path, headers, body, use_tls)
         
         status_code = response.status
         response_headers = dict(response.getheaders())
@@ -165,7 +180,31 @@ def make_pinned_request(url: str, method: str = "GET", headers: dict | None = No
     request_headers = dict(headers) if headers else {}
     request_headers.setdefault('User-Agent', 'Mozilla/5.0 (compatible; Hermes Agent)')
     
-    return conn.request(method, path, request_headers, body)
+    # Build proper Host header preserving original hostname, not IP
+    # Detect IPv6 literal (urlparse returns IPv6 without brackets in hostname)
+    is_ipv6_literal = False
+    if parsed.hostname and ':' in parsed.hostname and '.' not in parsed.hostname:
+        # IPv6 literal (urlparse returns it without brackets)
+        is_ipv6_literal = True
+    
+    # Build Host header according to RFC 7230
+    default_port = 443 if parsed.scheme == 'https' else 80
+    include_port = port is not None and port != default_port
+    
+    if is_ipv6_literal:
+        # IPv6 literals must be bracketed in Host header
+        host_part = f"[{hostname}]"
+    else:
+        host_part = hostname
+    
+    if include_port:
+        host_header = f"{host_part}:{port}"
+    else:
+        host_header = host_part
+        
+    request_headers.setdefault('Host', host_header)
+    
+    return conn.request(method, path, request_headers, body, use_tls=(parsed.scheme == 'https'))
 
 
 class ValidatingRedirectHandler(urllib.request.HTTPRedirectHandler):
