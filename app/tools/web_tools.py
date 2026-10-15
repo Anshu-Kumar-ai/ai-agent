@@ -21,20 +21,20 @@ from app.core.state.observation import Observation
 
 class PinnedHTTPConnection:
     """HTTP/HTTPS connection that connects to a validated IP while preserving hostname verification.
-    
+
     This prevents DNS rebinding by resolving the hostname once during validation,
     then connecting directly to the validated IP address while preserving:
     - TLS SNI (server_hostname)
     - HTTP Host header
     - Certificate verification against the original hostname
     """
-    
+
     def __init__(self, hostname: str, port: int, timeout: float = 30.0):
         self.hostname = hostname
         self.port = port
         self.timeout = timeout
         self._validated_ips = None
-    
+
     def validate_and_pin(self) -> tuple[bool, str]:
         """Validate destination and store resolved IPs for connection.
         Returns (is_safe, error_message)."""
@@ -49,7 +49,7 @@ class PinnedHTTPConnection:
                 ip_str = info[4][0]
                 family = info[0]
                 ip = ipaddress.ip_address(ip_str)
-                
+
                 # Check all safety properties - skip invalid IPs but continue checking others
                 if ip.is_loopback:
                     last_error = f"Loopback address not allowed: {ip_str}"
@@ -73,54 +73,54 @@ class PinnedHTTPConnection:
                 if not ip.is_global:
                     last_error = f"Non-global address not allowed: {ip_str}"
                     continue  # Skip this IP, check others
-                
+
                 # Use the original port (self.port) for connections, not the port from sockaddr
                 # which can be 0 in mock/test scenarios
                 self._validated_ips.append((family, ip_str, self.port))
-            
+
             if not self._validated_ips:
                 return False, f"No valid addresses resolved for {self.hostname}" + (f" ({last_error})" if last_error else "")
-            
+
             return True, ""
         except socket.gaierror:
             return False, f"Could not resolve hostname: {self.hostname}"
         except Exception as e:
             return False, f"Error validating destination: {e}"
-    
+
     def _create_ssl_context(self) -> ssl.SSLContext:
         """Create SSL context with proper certificate verification."""
         context = ssl.create_default_context()
         context.check_hostname = True
         context.verify_mode = ssl.CERT_REQUIRED
         return context
-    
+
     def _connect_to_ip(self, family: int, ip: str, port: int) -> ssl.SSLSocket:
         """Establish TLS connection to specific IP with SNI set to original hostname."""
         sock = socket.socket(family, socket.SOCK_STREAM)
         sock.settimeout(self.timeout)
         sock.connect((ip, port))
-        
+
         context = self._create_ssl_context()
         # Wrap socket with TLS, using original hostname for SNI and cert verification
         ssock = context.wrap_socket(sock, server_hostname=self.hostname)
         return ssock
-    
+
     def _make_request(self, method: str, path: str, headers: dict, body: bytes | None = None, use_tls: bool = True) -> http.client.HTTPResponse:
         """Make HTTP/HTTPS request using pinned connection.
-        
+
         The Host header should already be set in headers by make_pinned_request().
         """
         if not self._validated_ips:
             raise RuntimeError("Must call validate_and_pin() before making request")
-        
+
         last_error = None
-        
+
         # Try each validated IP until one works
         for family, ip, port in self._validated_ips:
             try:
                 if use_tls:
                     ssock = self._connect_to_ip(family, ip, port)
-                    
+
                     # Create HTTPS connection over the pinned socket
                     conn = http.client.HTTPSConnection(self.hostname, port, timeout=self.timeout)
                     conn.sock = ssock
@@ -131,28 +131,28 @@ class PinnedHTTPConnection:
                     sock.connect((ip, port))
                     conn = http.client.HTTPConnection(self.hostname, port, timeout=self.timeout)
                     conn.sock = sock
-                
+
                 # Use headers as-is (Host header already set by make_pinned_request)
                 request_headers = dict(headers)
-                
+
                 conn.request(method, path, body=body, headers=request_headers)
                 response = conn.getresponse()
                 return response
-                
+
             except Exception as e:
                 last_error = e
                 continue
-        
+
         raise last_error or RuntimeError(f"Failed to connect to any validated IP for {self.hostname}")
-    
+
     def request(self, method: str, path: str, headers: dict, body: bytes | None = None, use_tls: bool = True, max_chars: int | None = None) -> tuple[int, dict, bytes]:
         """Execute request and return (status_code, headers_dict, body_bytes)."""
         response = self._make_request(method, path, headers, body, use_tls)
-        
+
         status_code = response.status
         # Convert headers to case-insensitive dict for easier lookup
         response_headers = {k.lower(): v for k, v in response.getheaders()}
-        
+
         # Read response with optional size limit to prevent excessive memory usage
         if max_chars is not None and max_chars > 0:
             # Read up to max_chars * 4 bytes to be safe for UTF-8
@@ -160,38 +160,38 @@ class PinnedHTTPConnection:
             response_body = response.read(max_bytes)
         else:
             response_body = response.read()
-        
+
         response.close()
         return status_code, response_headers, response_body
 
 
-def make_pinned_request(url: str, method: str = "GET", headers: dict | None = None, 
+def make_pinned_request(url: str, method: str = "GET", headers: dict | None = None,
                         body: bytes | None = None, timeout: float = 30.0, max_chars: int | None = None) -> tuple[int, dict, bytes]:
     """High-level function to make a connection-pinned HTTP request.
-    
+
     Returns (status_code, headers_dict, body_bytes).
     Raises on validation failure or connection error.
     """
     from urllib.parse import urlparse
     parsed = urlparse(url)
-    
+
     if parsed.scheme not in ('http', 'https'):
         raise ValueError(f"Unsupported scheme: {parsed.scheme}")
-    
+
     hostname = parsed.hostname
     port = parsed.port or (443 if parsed.scheme == 'https' else 80)
     path = parsed.path or '/'
     if parsed.query:
         path += '?' + parsed.query
-    
+
     conn = PinnedHTTPConnection(hostname, port, timeout)
     safe, error = conn.validate_and_pin()
     if not safe:
         raise ValueError(f"SSRF protection: {error}")
-    
+
     request_headers = dict(headers) if headers else {}
     request_headers.setdefault('User-Agent', 'Mozilla/5.0 (compatible; Hermes Agent)')
-    
+
     # Build proper Host header preserving original hostname, not IP
     # Detect IPv6 literal using proper IP address parsing
     is_ipv6_literal = False
@@ -202,54 +202,54 @@ def make_pinned_request(url: str, method: str = "GET", headers: dict | None = No
         except ValueError:
             # Not an IP address, so not an IPv6 literal
             pass
-    
+
     # Build Host header according to RFC 7230
     default_port = 443 if parsed.scheme == 'https' else 80
     include_port = port is not None and port != default_port
-    
+
     if is_ipv6_literal:
         # IPv6 literals must be bracketed in Host header
         host_part = f"[{hostname}]"
     else:
         host_part = hostname
-    
+
     if include_port:
         host_header = f"{host_part}:{port}"
     else:
         host_header = host_part
-        
+
     request_headers.setdefault('Host', host_header)
-    
+
     return conn.request(method, path, request_headers, body, use_tls=(parsed.scheme == 'https'), max_chars=max_chars)
 
 
 class ValidatingRedirectHandler(urllib.request.HTTPRedirectHandler):
 
     """Redirect handler that validates each redirect destination before following."""
-    
+
     def __init__(self, max_redirects: int, safety_check):
         self.max_redirects = max_redirects
         self.safety_check = safety_check
         self.redirect_count = 0
-    
+
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         if self.redirect_count >= self.max_redirects:
             raise urllib.error.HTTPError(req.full_url, code, f"Too many redirects ({self.max_redirects})", headers, fp)
-        
+
         # Validate the redirect destination
         from urllib.parse import urlparse
         parsed = urlparse(newurl)
-        
+
         # Check scheme
         if parsed.scheme not in ('http', 'https'):
             raise urllib.error.HTTPError(req.full_url, code, f"Redirect to unsupported scheme: {parsed.scheme}", headers, fp)
-        
+
         # Validate destination IP
         if parsed.hostname:
             safe, reason = self.safety_check(parsed.hostname)
             if not safe:
                 raise urllib.error.HTTPError(req.full_url, code, f"Redirect to unsafe destination: {reason}", headers, fp)
-        
+
         self.redirect_count += 1
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
@@ -305,35 +305,35 @@ class HTTPFetchTool(BaseTool):
             for info in infos:
                 ip_str = info[4][0]
                 ip = ipaddress.ip_address(ip_str)
-                
+
                 # Block loopback
                 if ip.is_loopback:
                     return False, f"Loopback address not allowed: {ip_str}"
-                
+
                 # Block private ranges
                 if ip.is_private:
                     return False, f"Private address not allowed: {ip_str}"
-                
+
                 # Block link-local
                 if ip.is_link_local:
                     return False, f"Link-local address not allowed: {ip_str}"
-                
+
                 # Block multicast
                 if ip.is_multicast:
                     return False, f"Multicast address not allowed: {ip_str}"
-                
+
                 # Block reserved
                 if ip.is_reserved:
                     return False, f"Reserved address not allowed: {ip_str}"
-                
+
                 # Block unspecified (::, 0.0.0.0)
                 if ip.is_unspecified:
                     return False, f"Unspecified address not allowed: {ip_str}"
-                
+
                 # Require globally routable addresses for public web fetching
                 if not ip.is_global:
                     return False, f"Non-global address not allowed: {ip_str}"
-            
+
             return True, ""
         except socket.gaierror:
             return False, f"Could not resolve hostname: {hostname}"
@@ -422,7 +422,7 @@ class HTTPFetchTool(BaseTool):
                     "size": len(content),
                 }
             )
-        
+
         return Observation.create_success(
             payload={
                 "url": url,
@@ -437,30 +437,30 @@ class HTTPFetchTool(BaseTool):
             }
         )
 
-    def _execute_with_validated_redirects(self, url: str, headers: dict, 
-                                           timeout: float, max_chars: int, 
+    def _execute_with_validated_redirects(self, url: str, headers: dict,
+                                           timeout: float, max_chars: int,
                                            max_redirects: int) -> tuple[int, dict, str]:
         """Execute request with validated redirects.
-        
+
         Manually follows redirects up to max_redirects, validating each destination
         before connecting. Uses connection-pinning for each hop.
         """
         from urllib.parse import urlparse, urljoin
-        
+
         current_url = url
         redirect_count = 0
-        
+
         while redirect_count <= max_redirects:
             parsed = urlparse(current_url)
-            
+
             # Validate redirect destination
             safe, reason = self._is_safe_destination(parsed.hostname)
             if not safe:
                 raise ValueError(f"Redirect to unsafe destination: {reason}")
-            
+
             if parsed.scheme not in ('http', 'https'):
                 raise ValueError(f"Redirect to unsupported scheme: {parsed.scheme}")
-            
+
             # Prepare headers for this hop - don't forward sensitive headers across origins
             hop_headers = dict(headers)
             # Remove headers that should not be forwarded to other origins
@@ -469,20 +469,7 @@ class HTTPFetchTool(BaseTool):
                 hop_headers.pop(sensitive, None)  # Case-insensitive removal
                 hop_headers.pop(sensitive.capitalize(), None)
                 hop_headers.pop(sensitive.upper(), None)
-            
-            # Reject HTTPS-to-HTTP downgrades by default
-            parsed_current = urlparse(current_url)
-            if (parsed_current.scheme == 'https' and 
-                len(hop_headers) > 0 and  # Only check if we had headers to begin with
-                not any(h.lower() in sensitive_headers for h in hop_headers)):
-                # If we had sensitive headers and are downgrading, reject
-                has_sensitive = any(
-                    k.lower() in sensitive_headers 
-                    for k in headers.keys()
-                )
-                if has_sensitive:
-                    raise ValueError(f"HTTPS-to-HTTP redirect with sensitive headers not allowed: {current_url}")
-            
+
             # Make request to validated destination
             try:
                 status_code, response_headers, content_bytes = make_pinned_request(
@@ -490,32 +477,56 @@ class HTTPFetchTool(BaseTool):
                 )
             except ValueError as e:
                 raise ValueError(f"SSRF protection on redirect: {e}")
-            
+
             content = content_bytes.decode('utf-8', errors='replace')
             content_type = response_headers.get('Content-Type', '')
-            
+
             # Check for redirect
             if status_code in (301, 302, 303, 307, 308):
                 location = response_headers.get('location')
                 if not location:
                     # No location header, return current response
                     break
-                
+
                 # Resolve relative redirects
                 next_url = urljoin(current_url, location)
-                
+
+                # Reject HTTPS-to-HTTP downgrades by default (unconditionally)
+                parsed_current = urlparse(current_url)
+                next_parsed = urlparse(next_url)
+                if parsed_current.scheme == 'https' and next_parsed.scheme == 'http':
+                    raise ValueError(f"HTTPS-to-HTTP redirect not allowed: {current_url} -> {next_url}")
+
+                # Additionally, strip sensitive headers when crossing origin boundaries
+                # (Origin is scheme+host+port; redirect to different origin triggers this)
+                current_origin = f"{parsed_current.scheme}://{parsed_current.hostname}"
+                if parsed_current.port:
+                    current_origin += f":{parsed_current.port}"
+                next_origin = f"{next_parsed.scheme}://{next_parsed.hostname}"
+                if next_parsed.port:
+                    next_origin += f":{next_parsed.port}"
+                if current_origin != next_origin:
+                    # Remove headers that should not be forwarded to other origins
+                    sensitive_headers = {'authorization', 'cookie', 'x-api-key', 'api-key', 'x-auth-token', 'authentication'}
+                    for sensitive in sensitive_headers:
+                        hop_headers.pop(sensitive, None)  # Case-insensitive removal
+                        hop_headers.pop(sensitive.capitalize(), None)
+                        hop_headers.pop(sensitive.upper(), None)
+
                 redirect_count += 1
                 if redirect_count > max_redirects:
                     raise ValueError(f"Too many redirects ({max_redirects})")
-                
-                # Update headers for redirect (remove host, it will be set by make_pinned_request)
-                # Follow redirect
+
+                # Update current_url for next iteration
                 current_url = next_url
                 continue
-            
+
             # Not a redirect, return response
             break
-        
+
+            # Not a redirect, return response
+            break
+
         return status_code, response_headers, content
 
 

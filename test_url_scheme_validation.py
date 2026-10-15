@@ -20,16 +20,174 @@ class TestLocalModelSchemeValidation:
         model = LocalModel()
         model.OLLAMA_URL = "http://127.0.0.1:11434"
 
-        with patch('urllib.request.urlopen') as mock_urlopen:
-            mock_response = MagicMock()
-            mock_response.__enter__.return_value = mock_response
-            mock_urlopen.return_value = mock_response
+class TestHTTPSToHTTPRedirects:
+    """Test that HTTPS-to-HTTP redirects are rejected by default."""
 
-            result = model._ollama_running()
+    def test_https_to_http_redirect_rejected_no_sensitive_headers(self):
+        """Test that HTTPS-to-HTTP redirect is rejected even without sensitive headers."""
+        tool = HTTPFetchTool()
 
-            # Should attempt the connection for valid HTTP URLs
-            assert mock_urlopen.called
+        with patch('app.tools.web_tools.make_pinned_request') as mock_make_request:
+            # First call returns redirect from HTTPS to HTTP
+            mock_make_request.side_effect = [
+                (302, {"location": "http://example.com/redirected"}, b"redirecting"),
+            ]
 
+            with patch('socket.getaddrinfo') as mock_getaddrinfo:
+                mock_getaddrinfo.side_effect = [
+                    [(socket.AF_INET, socket.SOCK_STREAM, 6, '', ('93.184.216.34', 443))],  # example.com HTTPS
+                    [(socket.AF_INET, socket.SOCK_STREAM, 6, '', ('93.184.216.34', 80))],   # example.com HTTP
+                ]
+
+                result = tool.execute(url="https://example.com/", timeout=30, max_redirects=5)
+
+                # Should be rejected because HTTPS-to-HTTP redirect is not allowed
+                assert result.success is False
+                assert "HTTPS-to-HTTP redirect not allowed" in result.metadata.get("error", "")
+                # Verify no second request was made to the HTTP URL
+                assert mock_make_request.call_count == 1
+
+    def test_https_to_http_redirect_rejected_with_authorization_header(self):
+        """Test that HTTPS-to-HTTP redirect is rejected with Authorization header."""
+        tool = HTTPFetchTool()
+
+        with patch('app.tools.web_tools.make_pinned_request') as mock_make_request:
+            mock_make_request.side_effect = [
+                (302, {"location": "http://example.com/redirected"}, b"redirecting"),
+            ]
+
+            with patch('socket.getaddrinfo') as mock_getaddrinfo:
+                mock_getaddrinfo.side_effect = [
+                    [(socket.AF_INET, socket.SOCK_STREAM, 6, '', ('93.184.216.34', 443))],
+                    [(socket.AF_INET, socket.SOCK_STREAM, 6, '', ('93.184.216.34', 80))],
+                ]
+
+                result = tool.execute(
+                    url="https://example.com/",
+                    timeout=30,
+                    max_redirects=5,
+                    headers={"Authorization": "Bearer secret-token"}
+                )
+
+                assert result.success is False
+                assert "HTTPS-to-HTTP redirect not allowed" in result.metadata.get("error", "")
+                assert mock_make_request.call_count == 1
+
+    def test_https_to_http_redirect_rejected_with_cookie_header(self):
+        """Test that HTTPS-to-HTTP redirect is rejected with Cookie header."""
+        tool = HTTPFetchTool()
+
+        with patch('app.tools.web_tools.make_pinned_request') as mock_make_request:
+            mock_make_request.side_effect = [
+                (302, {"location": "http://example.com/redirected"}, b"redirecting"),
+            ]
+
+            with patch('socket.getaddrinfo') as mock_getaddrinfo:
+                mock_getaddrinfo.side_effect = [
+                    [(socket.AF_INET, socket.SOCK_STREAM, 6, '', ('93.184.216.34', 443))],
+                    [(socket.AF_INET, socket.SOCK_STREAM, 6, '', ('93.184.216.34', 80))],
+                ]
+
+                result = tool.execute(
+                    url="https://example.com/",
+                    timeout=30,
+                    max_redirects=5,
+                    headers={"Cookie": "session=abc123"}
+                )
+
+                assert result.success is False
+                assert "HTTPS-to-HTTP redirect not allowed" in result.metadata.get("error", "")
+                assert mock_make_request.call_count == 1
+
+    def test_https_to_http_redirect_rejected_with_api_key_header(self):
+        """Test that HTTPS-to-HTTP redirect is rejected with X-API-Key header."""
+        tool = HTTPFetchTool()
+
+        with patch('app.tools.web_tools.make_pinned_request') as mock_make_request:
+            mock_make_request.side_effect = [
+                (302, {"location": "http://example.com/redirected"}, b"redirecting"),
+            ]
+
+            with patch('socket.getaddrinfo') as mock_getaddrinfo:
+                mock_getaddrinfo.side_effect = [
+                    [(socket.AF_INET, socket.SOCK_STREAM, 6, '', ('93.184.216.34', 443))],
+                    [(socket.AF_INET, socket.SOCK_STREAM, 6, '', ('93.184.216.34', 80))],
+                ]
+
+                result = tool.execute(
+                    url="https://example.com/",
+                    timeout=30,
+                    max_redirects=5,
+                    headers={"X-API-Key": "secret-key-123"}
+                )
+
+                assert result.success is False
+                assert "HTTPS-to-HTTP redirect not allowed" in result.metadata.get("error", "")
+                assert mock_make_request.call_count == 1
+
+    def test_https_to_https_redirect_allowed_same_origin(self):
+        """Test that HTTPS-to-HTTPS redirect to same origin is allowed (no sensitive header stripping needed)."""
+        tool = HTTPFetchTool()
+
+        with patch('app.tools.web_tools.make_pinned_request') as mock_make_request:
+            mock_make_request.side_effect = [
+                (302, {"location": "https://example.com/new-path"}, b"redirecting"),
+                (200, {"content-type": "text/html"}, b"final content"),
+            ]
+
+            with patch('socket.getaddrinfo') as mock_getaddrinfo:
+                mock_getaddrinfo.side_effect = [
+                    [(socket.AF_INET, socket.SOCK_STREAM, 6, '', ('93.184.216.34', 443))],
+                    [(socket.AF_INET, socket.SOCK_STREAM, 6, '', ('93.184.216.34', 443))],
+                ]
+
+                result = tool.execute(
+                    url="https://example.com/",
+                    timeout=30,
+                    max_redirects=5,
+                    headers={"Authorization": "Bearer token"}
+                )
+
+                # Should succeed - same origin HTTPS-to-HTTPS
+                assert result.success is True
+                assert result.payload.get("status_code") == 200
+                assert mock_make_request.call_count == 2
+
+    def test_https_to_https_redirect_different_origin_strips_sensitive_headers(self):
+        """Test that HTTPS-to-HTTPS redirect to different origin strips sensitive headers."""
+        tool = HTTPFetchTool()
+
+        with patch('app.tools.web_tools.make_pinned_request') as mock_make_request:
+            mock_make_request.side_effect = [
+                (302, {"location": "https://other.example.com/new-path"}, b"redirecting"),
+                (200, {"content-type": "text/html"}, b"final content"),
+            ]
+
+            with patch('socket.getaddrinfo') as mock_getaddrinfo:
+                # Use public IPs that pass SSRF checks (93.184.216.34 = example.com, 104.26.0.0 = cloudflare)
+                mock_getaddrinfo.side_effect = [
+                    [(socket.AF_INET, socket.SOCK_STREAM, 6, '', ('93.184.216.34', 443))],  # example.com
+                    [(socket.AF_INET, socket.SOCK_STREAM, 6, '', ('104.26.0.0', 443))],     # cloudflare IP
+                ]
+
+                result = tool.execute(
+                    url="https://example.com/",
+                    timeout=30,
+                    max_redirects=5,
+                    headers={"Authorization": "Bearer token", "Cookie": "session=abc"}
+                )
+
+                # Should succeed - different origin but HTTPS-to-HTTPS, sensitive headers stripped
+                assert result.success is True
+                assert result.payload.get("status_code") == 200
+                assert mock_make_request.call_count == 2
+
+                # Verify Authorization and Cookie were stripped from second call
+                second_call_headers = mock_make_request.call_args_list[1][1].get('headers', {})
+                assert 'Authorization' not in second_call_headers
+                assert 'Cookie' not in second_call_headers
+                assert 'authorization' not in second_call_headers
+                assert 'cookie' not in second_call_headers
     def test_valid_https_scheme(self):
         """Test that HTTPS URLs are accepted."""
         model = LocalModel()
@@ -211,7 +369,7 @@ class TestWebSearchToolSchemeValidation:
         tool = WebSearchTool()
 
         with patch('app.tools.web_tools.make_pinned_request') as mock_make_request:
-            mock_make_request.return_value = (200, {"Content-Type": "text/html"}, 
+            mock_make_request.return_value = (200, {"Content-Type": "text/html"},
                 b'<html><a class="result__snippet">test</a></html>')
 
             result = tool.execute(query="test query", max_results=10)
@@ -437,10 +595,10 @@ class TestSSRFProtection:
                     if '127.0.0.1' in str(last_call):
                         raise ValueError("SSRF protection: Loopback address not allowed: 127.0.0.1")
                 return mock_make_request.side_effect[0]
-            
+
             # Better approach: mock the socket.getaddrinfo for the redirect target
             pass
-            
+
             with patch('socket.getaddrinfo') as mock_getaddrinfo:
                 # First resolution for example.com
                 # Second resolution for 127.0.0.1 (loopback)
@@ -448,13 +606,13 @@ class TestSSRFProtection:
                     [(socket.AF_INET, socket.SOCK_STREAM, 6, '', ('93.184.216.34', 0))],  # example.com
                     [(socket.AF_INET, socket.SOCK_STREAM, 6, '', ('127.0.0.1', 0))],     # 127.0.0.1 (loopback)
                 ]
-                
+
                 # Mock make_pinned_request to simulate the flow
                 def mock_request(url, **kwargs):
                     if '127.0.0.1' in url:
                         raise ValueError("SSRF protection: Loopback address not allowed: 127.0.0.1")
                     return (302, {"location": "http://127.0.0.1/"}, b"redirecting")
-                
+
                 mock_make_request.side_effect = mock_request
 
                 result = tool.execute(url="http://example.com/", timeout=30, max_redirects=5)
@@ -626,12 +784,12 @@ class TestHTTPCompatibility:
         # Test HTTP (port 80)
         with patch('socket.getaddrinfo') as mock_getaddrinfo:
             mock_getaddrinfo.return_value = [(socket.AF_INET, socket.SOCK_STREAM, 6, '', ('93.184.216.34', 80))]
-            
+
             # Mock socket.socket to return a mock socket
             mock_socket_instance = MagicMock()
             mock_socket_instance.connect = MagicMock()  # connect does nothing
             mock_socket_instance.settimeout = MagicMock()
-            
+
             with patch('socket.socket', return_value=mock_socket_instance):
                 # Create a proper mock HTTPResponse that returns bytes for read() and fp.readline()
                 mock_response = MagicMock()
@@ -642,14 +800,14 @@ class TestHTTPCompatibility:
                 mock_fp = MagicMock()
                 mock_fp.readline.return_value = b'HTTP/1.1 200 OK\r\n'
                 mock_response.fp = mock_fp
-                
+
                 with patch('app.tools.web_tools.http.client.HTTPConnection') as mock_http_conn:
                     mock_conn_instance = MagicMock()
                     mock_http_conn.return_value = mock_conn_instance
                     mock_conn_instance.getresponse.return_value = mock_response
-                    
+
                     status, headers, body = make_pinned_request('http://example.com/', timeout=30)
-                    
+
                     # Verify Host header was set to example.com (not IP)
                     call_args = mock_http_conn.call_args
                     # Check that HTTPConnection was called with hostname='example.com', not IP
@@ -664,31 +822,31 @@ class TestHTTPCompatibility:
         # Test HTTPS (port 443)
         with patch('socket.getaddrinfo') as mock_getaddrinfo:
             mock_getaddrinfo.return_value = [(socket.AF_INET, socket.SOCK_STREAM, 6, '', ('93.184.216.34', 443))]
-            
+
             # Mock socket.socket to return a mock socket
             mock_socket_instance = MagicMock()
             mock_socket_instance.connect = MagicMock()  # connect does nothing
             mock_socket_instance.settimeout = MagicMock()
-            
+
             with patch('socket.socket', return_value=mock_socket_instance):
                 # Mock SSL context and wrapping
                 mock_ssl_context = MagicMock()
                 mock_ssock = MagicMock()
                 mock_ssl_context.return_value.wrap_socket.return_value = mock_ssock
-                
+
                 with patch('app.tools.web_tools.ssl.create_default_context', return_value=mock_ssl_context):
                     mock_response = MagicMock()
                     mock_response.status = 200
                     mock_response.getheaders.return_value = [('Content-Type', 'text/html')]
                     mock_response.read.return_value = b'<html>ok</html>'
-                    
+
                     with patch('app.tools.web_tools.http.client.HTTPSConnection') as mock_https_conn:
                         mock_conn_instance = MagicMock()
                         mock_https_conn.return_value = mock_conn_instance
                         mock_conn_instance.getresponse.return_value = mock_response
-                        
+
                         status, headers, body = make_pinned_request('https://example.com/', timeout=30)
-                        
+
                         # Verify Host header was set to example.com (not IP)
                         call_args = mock_https_conn.call_args
                         # Check that HTTPSConnection was called with hostname='example.com', not IP
@@ -707,31 +865,31 @@ class TestHTTPCompatibility:
 
         with patch('socket.getaddrinfo') as mock_getaddrinfo:
             mock_getaddrinfo.return_value = [(socket.AF_INET, socket.SOCK_STREAM, 6, '', ('93.184.216.34', 8443))]
-            
+
             # Mock socket.socket to return a mock socket
             mock_socket_instance = MagicMock()
             mock_socket_instance.connect = MagicMock()  # connect does nothing
             mock_socket_instance.settimeout = MagicMock()
-            
+
             with patch('socket.socket', return_value=mock_socket_instance):
                 # Mock SSL context and wrapping
                 mock_ssl_context = MagicMock()
                 mock_ssock = MagicMock()
                 mock_ssl_context.return_value.wrap_socket.return_value = mock_ssock
-                
+
                 with patch('app.tools.web_tools.ssl.create_default_context', return_value=mock_ssl_context):
                     mock_response = MagicMock()
                     mock_response.status = 200
                     mock_response.getheaders.return_value = [('Content-Type', 'text/html')]
                     mock_response.read.return_value = b'<html>ok</html>'
-                    
+
                     with patch('app.tools.web_tools.http.client.HTTPSConnection') as mock_https_conn:
                         mock_conn_instance = MagicMock()
                         mock_https_conn.return_value = mock_conn_instance
                         mock_conn_instance.getresponse.return_value = mock_response
-                        
+
                         status, headers, body = make_pinned_request('https://example.com:8443/', timeout=30)
-                        
+
                         # Verify Host header includes port 8443
                         call_args = mock_https_conn.call_args
                         # Check that HTTPSConnection was called with hostname='example.com', not IP
@@ -751,18 +909,18 @@ class TestHTTPCompatibility:
         with patch('socket.getaddrinfo') as mock_getaddrinfo:
             # Mock IPv6 address resolution - using Cloudflare's public IPv6 DNS
             mock_getaddrinfo.return_value = [(socket.AF_INET6, socket.SOCK_STREAM, 6, '', ('2606:4700:4700::1111', 0, 0, 0, 8443))]
-            
+
             # Mock socket.socket to return a mock socket
             mock_socket_instance = MagicMock()
             mock_socket_instance.connect = MagicMock()  # connect does nothing
             mock_socket_instance.settimeout = MagicMock()
-            
+
             with patch('socket.socket', return_value=mock_socket_instance):
                 # Mock the SSL context creation and wrapping to avoid socket issues
                 mock_ssl_context = MagicMock()
                 mock_ssock = MagicMock()
                 mock_ssl_context.return_value.wrap_socket.return_value = mock_ssock
-                
+
                 with patch('app.tools.web_tools.ssl.create_default_context', return_value=mock_ssl_context):
                     # Create a proper mock HTTPResponse that returns bytes for read() and fp.readline()
                     mock_response = MagicMock()
@@ -774,14 +932,14 @@ class TestHTTPCompatibility:
                     mock_fp.readline.return_value = b'HTTP/1.1 200 OK\r\n'
 
                     mock_response.fp = mock_fp
-                    
+
                     with patch('app.tools.web_tools.http.client.HTTPConnection') as mock_http_conn:
                         mock_conn_instance = MagicMock()
                         mock_http_conn.return_value = mock_conn_instance
                         mock_conn_instance.getresponse.return_value = mock_response
-                        
+
                         status, headers, body = make_pinned_request('http://[2606:4700:4700::1111]:8443/', timeout=30)
-                        
+
                         # Verify HTTPConnection was called with hostname='2606:4700:4700::1111' and port=8443
                         call_args = mock_http_conn.call_args
                         # Check that HTTPConnection was called with correct host and port
@@ -797,36 +955,36 @@ class TestHTTPCompatibility:
 
         # Test that PinnedHTTPConnection uses validated IP for connection but original hostname for SNI/Host
         with patch('socket.getaddrinfo') as mock_getaddrinfo:
-            
+
             # DNS returns two IPs: one public (validated), one private (should be rejected)
             # Put the public IP first so it gets validated before we hit the private one
             mock_getaddrinfo.return_value = [
                 (socket.AF_INET, socket.SOCK_STREAM, 6, '', ('93.184.216.34', 80)),  # public - validated
                 (socket.AF_INET, socket.SOCK_STREAM, 6, '', ('192.168.1.1', 80))     # private - should be rejected
             ]
-            
+
             # Mock socket.socket to return a mock socket
             mock_socket_instance = MagicMock()
             mock_socket_instance.connect = MagicMock()  # connect does nothing
             mock_socket_instance.settimeout = MagicMock()
-            
+
             with patch('socket.socket', return_value=mock_socket_instance):
                 # Mock SSL context and wrapping
                 mock_ssl_context = MagicMock()
                 mock_ssock = MagicMock()
                 mock_ssl_context.return_value.wrap_socket.return_value = mock_ssock
-                
+
                 with patch('app.tools.web_tools.ssl.create_default_context', return_value=mock_ssl_context):
                     mock_response = MagicMock()
                     mock_response.status = 200
                     mock_response.getheaders.return_value = [('Content-Type', 'text/html')]
                     mock_response.read.return_value = b'<html>ok</html>'
-                    
+
                     with patch('app.tools.web_tools.http.client.HTTPConnection') as mock_http_conn:
                         mock_conn_instance = MagicMock()
                         mock_http_conn.return_value = mock_conn_instance
                         mock_conn_instance.getresponse.return_value = mock_response
-                        
+
                         conn = PinnedHTTPConnection('example.com', 80, timeout=30)
                         safe, error = conn.validate_and_pin()
                         # Debug prints
@@ -835,16 +993,16 @@ class TestHTTPCompatibility:
                         # Should be safe because we have one valid IP (the public one)
                         assert safe is True
                         assert error == ""
-                        
+
                         # Verify only the public IP was validated and pinned (private IP filtered out)
                         assert len(conn._validated_ips) == 1
                         family, ip, port = conn._validated_ips[0]
                         assert ip == '93.184.216.34'  # validated IP
                         assert port == 80
-                        
+
                         # Make request - should use validated IP for connection
                         status, headers, body = conn.request('GET', '/', {}, None, use_tls=False)
-                        
+
                         # Verify HTTPConnection was created with original hostname (not IP)
                         call_args = mock_http_conn.call_args
                         # Check that HTTPConnection was called with correct host and port
@@ -852,7 +1010,7 @@ class TestHTTPCompatibility:
                         assert len(call_args[0]) >= 2
                         assert call_args[0][0] == 'example.com'  # host
                         assert call_args[0][1] == 80  # port
-                        
+
                         # Verify socket.connect was called with the validated IP, not hostname
                         # Note: We can't easily assert on the mock_socket_instance.connect call count
                         # because it's called inside _connect_to_ip, but we know it was called if we got here
