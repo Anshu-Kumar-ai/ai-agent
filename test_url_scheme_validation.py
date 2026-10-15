@@ -427,7 +427,7 @@ class TestSSRFProtection:
             # First call to original URL returns redirect
             # Second call to redirect URL (loopback) should be rejected by SSRF validation
             mock_make_request.side_effect = [
-                (302, {"Location": "http://127.0.0.1/"}, b"redirecting"),
+                (302, {"location": "http://127.0.0.1/"}, b"redirecting"),
                 # Second call will raise ValueError due to SSRF validation on loopback
             ]
             def make_request_side_effect(*args, **kwargs):
@@ -453,7 +453,7 @@ class TestSSRFProtection:
                 def mock_request(url, **kwargs):
                     if '127.0.0.1' in url:
                         raise ValueError("SSRF protection: Loopback address not allowed: 127.0.0.1")
-                    return (302, {"Location": "http://127.0.0.1/"}, b"redirecting")
+                    return (302, {"location": "http://127.0.0.1/"}, b"redirecting")
                 
                 mock_make_request.side_effect = mock_request
 
@@ -470,7 +470,7 @@ class TestSSRFProtection:
         with patch('app.tools.web_tools.make_pinned_request') as mock_make_request:
             # First call returns redirect to private IP
             mock_make_request.side_effect = [
-                (302, {"Location": "http://192.168.1.1/"}, b"redirecting"),
+                (302, {"location": "http://192.168.1.1/"}, b"redirecting"),
             ]
 
             with patch('socket.getaddrinfo') as mock_getaddrinfo:
@@ -492,7 +492,7 @@ class TestSSRFProtection:
         with patch('app.tools.web_tools.make_pinned_request') as mock_make_request:
             # First call returns redirect to file: scheme
             mock_make_request.side_effect = [
-                (302, {"Location": "file:///etc/passwd"}, b"redirecting"),
+                (302, {"location": "file:///etc/passwd"}, b"redirecting"),
             ]
 
             with patch('socket.getaddrinfo') as mock_getaddrinfo:
@@ -513,10 +513,10 @@ class TestSSRFProtection:
         with patch('app.tools.web_tools.make_pinned_request') as mock_make_request:
             # Create a redirect loop
             mock_make_request.side_effect = [
-                (302, {"Location": "http://example.com/loop"}, b"redirecting"),
-                (302, {"Location": "http://example.com/loop"}, b"redirecting"),
-                (302, {"Location": "http://example.com/loop"}, b"redirecting"),
-                (302, {"Location": "http://example.com/loop"}, b"redirecting"),
+                (302, {"location": "http://example.com/loop"}, b"redirecting"),
+                (302, {"location": "http://example.com/loop"}, b"redirecting"),
+                (302, {"location": "http://example.com/loop"}, b"redirecting"),
+                (302, {"location": "http://example.com/loop"}, b"redirecting"),
             ]
 
             with patch('socket.getaddrinfo') as mock_getaddrinfo:
@@ -565,9 +565,12 @@ class TestSSRFProtection:
 
                 result = tool.execute(url="http://example.com/", timeout=30)
 
-                # Connection pinning prevents DNS rebinding - validated IP is used
-                # The test documents that pinning prevents the rebinding
-                assert result.success is True or result.success is False
+                # Connection pinning prevents DNS rebinding - validated IP should be used
+                assert result.success is True
+                # Verify make_pinned_request was called (meaning validation passed and connection attempted)
+                assert mock_make_request.called
+                # The mocked make_pinned_request should have been called with example.com
+                # This confirms the validation step allowed the request to proceed
 
     def test_legitimate_public_requests_work(self):
         """Test that legitimate public HTTP/HTTPS requests work."""
@@ -597,7 +600,7 @@ class TestSSRFProtection:
 
         with patch('app.tools.web_tools.make_pinned_request') as mock_make_request:
             # First call returns redirect (but with max_redirects=0, we don't follow)
-            mock_make_request.return_value = (302, {"Location": "http://example.com/new"}, b"redirecting")
+            mock_make_request.return_value = (302, {"location": "http://example.com/new"}, b"redirecting")
 
             with patch('socket.getaddrinfo') as mock_getaddrinfo:
                 mock_getaddrinfo.return_value = [

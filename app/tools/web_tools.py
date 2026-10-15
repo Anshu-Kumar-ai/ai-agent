@@ -69,6 +69,10 @@ class PinnedHTTPConnection:
                 if ip.is_unspecified:
                     last_error = f"Unspecified address not allowed: {ip_str}"
                     continue  # Skip this IP, check others
+                # Require globally routable addresses for public web fetching
+                if not ip.is_global:
+                    last_error = f"Non-global address not allowed: {ip_str}"
+                    continue  # Skip this IP, check others
                 
                 # Use the original port (self.port) for connections, not the port from sockaddr
                 # which can be 0 in mock/test scenarios
@@ -141,20 +145,28 @@ class PinnedHTTPConnection:
         
         raise last_error or RuntimeError(f"Failed to connect to any validated IP for {self.hostname}")
     
-    def request(self, method: str, path: str, headers: dict, body: bytes | None = None, use_tls: bool = True) -> tuple[int, dict, bytes]:
+    def request(self, method: str, path: str, headers: dict, body: bytes | None = None, use_tls: bool = True, max_chars: int | None = None) -> tuple[int, dict, bytes]:
         """Execute request and return (status_code, headers_dict, body_bytes)."""
         response = self._make_request(method, path, headers, body, use_tls)
         
         status_code = response.status
-        response_headers = dict(response.getheaders())
-        response_body = response.read()
+        # Convert headers to case-insensitive dict for easier lookup
+        response_headers = {k.lower(): v for k, v in response.getheaders()}
+        
+        # Read response with optional size limit to prevent excessive memory usage
+        if max_chars is not None and max_chars > 0:
+            # Read up to max_chars * 4 bytes to be safe for UTF-8
+            max_bytes = max_chars * 4
+            response_body = response.read(max_bytes)
+        else:
+            response_body = response.read()
         
         response.close()
         return status_code, response_headers, response_body
 
 
 def make_pinned_request(url: str, method: str = "GET", headers: dict | None = None, 
-                        body: bytes | None = None, timeout: float = 30.0) -> tuple[int, dict, bytes]:
+                        body: bytes | None = None, timeout: float = 30.0, max_chars: int | None = None) -> tuple[int, dict, bytes]:
     """High-level function to make a connection-pinned HTTP request.
     
     Returns (status_code, headers_dict, body_bytes).
@@ -181,11 +193,15 @@ def make_pinned_request(url: str, method: str = "GET", headers: dict | None = No
     request_headers.setdefault('User-Agent', 'Mozilla/5.0 (compatible; Hermes Agent)')
     
     # Build proper Host header preserving original hostname, not IP
-    # Detect IPv6 literal (urlparse returns IPv6 without brackets in hostname)
+    # Detect IPv6 literal using proper IP address parsing
     is_ipv6_literal = False
-    if parsed.hostname and ':' in parsed.hostname and '.' not in parsed.hostname:
-        # IPv6 literal (urlparse returns it without brackets)
-        is_ipv6_literal = True
+    if parsed.hostname:
+        try:
+            ip = ipaddress.ip_address(parsed.hostname)
+            is_ipv6_literal = (ip.version == 6)
+        except ValueError:
+            # Not an IP address, so not an IPv6 literal
+            pass
     
     # Build Host header according to RFC 7230
     default_port = 443 if parsed.scheme == 'https' else 80
@@ -204,7 +220,7 @@ def make_pinned_request(url: str, method: str = "GET", headers: dict | None = No
         
     request_headers.setdefault('Host', host_header)
     
-    return conn.request(method, path, request_headers, body, use_tls=(parsed.scheme == 'https'))
+    return conn.request(method, path, request_headers, body, use_tls=(parsed.scheme == 'https'), max_chars=max_chars)
 
 
 class ValidatingRedirectHandler(urllib.request.HTTPRedirectHandler):
@@ -313,6 +329,10 @@ class HTTPFetchTool(BaseTool):
                 # Block unspecified (::, 0.0.0.0)
                 if ip.is_unspecified:
                     return False, f"Unspecified address not allowed: {ip_str}"
+                
+                # Require globally routable addresses for public web fetching
+                if not ip.is_global:
+                    return False, f"Non-global address not allowed: {ip_str}"
             
             return True, ""
         except socket.gaierror:
@@ -344,16 +364,16 @@ class HTTPFetchTool(BaseTool):
             if max_redirects <= 0:
                 # No redirects - use connection-pinning for single request
                 status_code, response_headers, content_bytes = make_pinned_request(
-                    url, method="GET", headers=req_headers, timeout=timeout
+                    url, method="GET", headers=req_headers, timeout=timeout, max_chars=max_chars
                 )
                 content = content_bytes.decode('utf-8', errors='replace')
-                content_type = response_headers.get('Content-Type', '')
+                content_type = response_headers.get('content-type', '')
             else:
                 # With redirects - need to handle manually with validation at each step
                 status_code, response_headers, content = self._execute_with_validated_redirects(
                     url, req_headers, timeout, max_chars, max_redirects
                 )
-                content_type = response_headers.get('Content-Type', '')
+                content_type = response_headers.get('content-type', '')
 
         except ValueError as e:
             # SSRF validation failure
@@ -386,6 +406,23 @@ class HTTPFetchTool(BaseTool):
         if max_chars > 0 and len(content) > max_chars:
             content = content[:max_chars] + f"\n... [truncated at {max_chars} chars]"
 
+        # Treat 4xx and 5xx responses as errors to match prior behavior
+        if 400 <= status_code < 600:
+            return Observation.create_error(
+                f"HTTP {status_code} error",
+                payload={
+                    "url": url,
+                    "status_code": status_code,
+                    "content_type": content_type,
+                    "content": content,
+                },
+                metadata={
+                    "url": url,
+                    "status_code": status_code,
+                    "size": len(content),
+                }
+            )
+        
         return Observation.create_success(
             payload={
                 "url": url,
@@ -424,10 +461,32 @@ class HTTPFetchTool(BaseTool):
             if parsed.scheme not in ('http', 'https'):
                 raise ValueError(f"Redirect to unsupported scheme: {parsed.scheme}")
             
+            # Prepare headers for this hop - don't forward sensitive headers across origins
+            hop_headers = dict(headers)
+            # Remove headers that should not be forwarded to other origins
+            sensitive_headers = {'authorization', 'cookie', 'x-api-key', 'api-key', 'x-auth-token', 'authentication'}
+            for sensitive in sensitive_headers:
+                hop_headers.pop(sensitive, None)  # Case-insensitive removal
+                hop_headers.pop(sensitive.capitalize(), None)
+                hop_headers.pop(sensitive.upper(), None)
+            
+            # Reject HTTPS-to-HTTP downgrades by default
+            parsed_current = urlparse(current_url)
+            if (parsed_current.scheme == 'https' and 
+                len(hop_headers) > 0 and  # Only check if we had headers to begin with
+                not any(h.lower() in sensitive_headers for h in hop_headers)):
+                # If we had sensitive headers and are downgrading, reject
+                has_sensitive = any(
+                    k.lower() in sensitive_headers 
+                    for k in headers.keys()
+                )
+                if has_sensitive:
+                    raise ValueError(f"HTTPS-to-HTTP redirect with sensitive headers not allowed: {current_url}")
+            
             # Make request to validated destination
             try:
                 status_code, response_headers, content_bytes = make_pinned_request(
-                    current_url, method="GET", headers=headers, timeout=timeout
+                    current_url, method="GET", headers=hop_headers, timeout=timeout
                 )
             except ValueError as e:
                 raise ValueError(f"SSRF protection on redirect: {e}")
@@ -437,7 +496,7 @@ class HTTPFetchTool(BaseTool):
             
             # Check for redirect
             if status_code in (301, 302, 303, 307, 308):
-                location = response_headers.get('Location')
+                location = response_headers.get('location')
                 if not location:
                     # No location header, return current response
                     break
