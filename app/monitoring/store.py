@@ -463,7 +463,7 @@ class MonitoringStore:
 
         # Build complete SQL query from fixed fragments with parameter placeholders
         sql = "SELECT event_type, COUNT(*) as count FROM events " + where_clause + " GROUP BY event_type"  # nosec: B608
-        
+
         with self._lock:
             with self._connection() as conn:
                 cursor = conn.execute(sql, params)
