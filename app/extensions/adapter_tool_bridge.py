@@ -23,10 +23,10 @@ class AdapterToolMapping:
     tool_name: str
     description: str
     arguments_schema: Dict[str, Any]
-    output_schema: Optional[Dict[str, Any]] = None
+    output_schema: Dict[str, Any] | None = None
     risk_level: str = "medium"
     side_effect_level: str = "write"
-    permission_required: Optional[str] = None
+    permission_required: str | None = None
     verification_required: bool = True
     availability_requirements: List[str] = None
 
@@ -42,7 +42,7 @@ class AdapterToolBridge:
     def __init__(
         self,
         dynamic_tool_registry: DynamicToolRegistry,
-        adapter_factory: Optional[Callable[[str], ApplicationAdapterInterface]] = None
+        adapter_factory: Callable[[str], ApplicationAdapterInterface] | None = None
     ):
         self.dynamic_registry = dynamic_tool_registry
         self.adapter_factory = adapter_factory
@@ -140,7 +140,7 @@ class AdapterToolBridge:
                 availability_requirements=metadata.availability_requirements,
             )
     
-    def _get_capability_definition(self, capability: str) -> Optional[ToolCapability]:
+    def _get_capability_definition(self, capability: str) -> ToolCapability | None:
         """Get capability definition from built-in capabilities."""
         from app.tools.capabilities import get_capability
         return get_capability(capability)
@@ -198,7 +198,7 @@ class AdapterToolBridge:
         
         return AdapterTool(mapping, adapter)
     
-    def get_adapter(self, adapter_id: str) -> Optional[ApplicationAdapterInterface]:
+    def get_adapter(self, adapter_id: str) -> ApplicationAdapterInterface | None:
         """Get an adapter instance by ID."""
         return self._adapter_instances.get(adapter_id)
     

@@ -257,6 +257,69 @@ class TestHTTPSToHTTPRedirects:
                 assert mock_urlopen.called, f"Failed for scheme: {scheme}"
 
 
+
+    def test_https_to_http_redirect_rejected_with_proxy_authorization_header(self):
+        """Test that HTTPS-to-HTTP redirect is rejected with Proxy-Authorization header."""
+        tool = HTTPFetchTool()
+
+        with patch('app.tools.web_tools.make_pinned_request') as mock_make_request:
+            mock_make_request.side_effect = [
+                (302, {"location": "http://example.com/redirected"}, b"redirecting"),
+            ]
+
+            with patch('socket.getaddrinfo') as mock_getaddrinfo:
+                mock_getaddrinfo.side_effect = [
+                    [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443))],  # example.com HTTPS
+                    [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 80))],   # example.com HTTP
+                ]
+
+                result = tool.execute(
+                    url="https://example.com/",
+                    timeout=30,
+                    max_redirects=5,
+                    headers={"Proxy-Authorization": "Bearer secret-token"}
+                )
+
+                assert result.success is False
+                assert "HTTPS-to-HTTP redirect not allowed" in result.metadata.get("error", "")
+                assert mock_make_request.call_count == 1
+
+    def test_https_to_https_redirect_different_origin_strips_proxy_authorization_header(self):
+        """Test that HTTPS-to-HTTPS redirect to different origin strips Proxy-Authorization header (case-insensitive)."""
+        tool = HTTPFetchTool()
+
+        with patch('app.tools.web_tools.make_pinned_request') as mock_make_request:
+            mock_make_request.side_effect = [
+                (302, {"location": "https://other.example.com/new-path"}, b"redirecting"),
+                (200, {"content-type": "text/html"}, b"final content"),
+            ]
+
+            with patch('socket.getaddrinfo') as mock_getaddrinfo:
+                # Use public IPs that pass SSRF checks (93.184.216.34 = example.com, 104.26.0.0 = cloudflare)
+                mock_getaddrinfo.side_effect = [
+                    [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443))],  # example.com
+                    [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("104.26.0.0", 443))],     # cloudflare IP
+                ]
+
+                result = tool.execute(
+                    url="https://example.com/",
+                    timeout=30,
+                    max_redirects=5,
+                    headers={"Proxy-Authorization": "Bearer token", "X-API-Key": "secret-key"}
+                )
+
+                # Should succeed - different origin but HTTPS-to-HTTPS, sensitive headers stripped
+                assert result.success is True
+                assert result.payload.get("status_code") == 200
+                assert mock_make_request.call_count == 2
+
+                # Verify Proxy-Authorization and X-API-Key were stripped from second call (case-insensitive)
+                second_call_headers = mock_make_request.call_args_list[1][1].get("headers", {})
+                assert "Proxy-Authorization" not in second_call_headers
+                assert "proxy-authorization" not in second_call_headers
+                assert "X-API-Key" not in second_call_headers
+                assert "x-api-key" not in second_call_headers
+
 class TestHTTPFetchToolSchemeValidation:
     """Test URL scheme validation in HTTPFetchTool."""
 
@@ -359,6 +422,129 @@ class TestHTTPFetchToolSchemeValidation:
                 assert not mock_make_request.called
                 assert result.success is False
                 assert "must use http or https scheme" in result.metadata.get("error", "")
+
+
+
+    def test_https_to_https_cross_origin_redirect_strips_proxy_authorization_header(self):
+        """Test that HTTPS-to-HTTPS redirect to different origin strips Proxy-Authorization header (case-insensitive)."""
+        tool = HTTPFetchTool()
+
+        with patch('app.tools.web_tools.make_pinned_request') as mock_make_request:
+            mock_make_request.side_effect = [
+                (302, {"location": "https://other.example.com/new-path"}, b"redirecting"),
+                (200, {"content-type": "text/html"}, b"final content"),
+            ]
+
+            with patch('socket.getaddrinfo') as mock_getaddrinfo:
+                # Use public IPs that pass SSRF checks (93.184.216.34 = example.com, 104.26.0.0 = cloudflare)
+                mock_getaddrinfo.side_effect = [
+                    [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443))],  # example.com
+                    [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("104.26.0.0", 443))],     # cloudflare IP
+                ]
+
+                result = tool.execute(
+                    url="https://example.com/",
+                    timeout=30,
+                    max_redirects=5,
+                    headers={"Proxy-Authorization": "Bearer token", "X-API-Key": "secret-key"}
+                )
+
+                # Should succeed - different origin but HTTPS-to-HTTPS, sensitive headers stripped
+                assert result.success is True
+                assert result.payload.get("status_code") == 200
+                assert mock_make_request.call_count == 2
+
+                # Verify Proxy-Authorization and X-API-Key were stripped from second call (case-insensitive)
+                second_call_headers = mock_make_request.call_args_list[1][1].get("headers", {})
+                assert "Proxy-Authorization" not in second_call_headers
+                assert "proxy-authorization" not in second_call_headers
+                assert "X-API-Key" not in second_call_headers
+                assert "x-api-key" not in second_call_headers
+    def test_max_redirects_validation(self):
+        """Test that max_redirects argument validation rejects invalid values.
+        """
+        tool = HTTPFetchTool()
+
+        # Test None
+        success, msg = tool.validate_arguments({"url": "http://example.com", "max_redirects": None})
+        assert success is False
+        assert "must be an integer" in msg
+
+        # Test boolean True
+        success, msg = tool.validate_arguments({"url": "http://example.com", "max_redirects": True})
+        assert success is False
+        assert "must be an integer" in msg
+
+        # Test boolean False
+        success, msg = tool.validate_arguments({"url": "http://example.com", "max_redirects": False})
+        assert success is False
+        assert "must be an integer" in msg
+
+        # Test string
+        success, msg = tool.validate_arguments({"url": "http://example.com", "max_redirects": "5"})
+        assert success is False
+        assert "must be an integer" in msg
+
+        # Test negative
+        success, msg = tool.validate_arguments({"url": "http://example.com", "max_redirects": -1})
+        assert success is False
+        assert "must be between 0 and 20" in msg
+
+        # Test above maximum
+        success, msg = tool.validate_arguments({"url": "http://example.com", "max_redirects": 21})
+        assert success is False
+        assert "must be between 0 and 20" in msg
+
+        # Test boundary 0
+        success, msg = tool.validate_arguments({"url": "http://example.com", "max_redirects": 0})
+        assert success is True
+        assert msg == ""
+
+        # Test boundary 20
+        success, msg = tool.validate_arguments({"url": "http://example.com", "max_redirects": 20})
+        assert success is True
+        assert msg == ""
+
+        # Test value within range
+        success, msg = tool.validate_arguments({"url": "http://example.com", "max_redirects": 10})
+        assert success is True
+        assert msg == ""
+
+    def test_same_origin_redirect_default_port_normalization(self):
+        """Test that same-origin redirect between explicit :443 and implicit port 443 preserves sensitive headers.
+        """
+        tool = HTTPFetchTool()
+
+        with patch('app.tools.web_tools.make_pinned_request') as mock_make_request:
+            # First request: to https://example.com:443/start (explicit port)
+            # Returns a redirect to https://example.com/redirected (implicit port)
+            mock_make_request.side_effect = [
+                (302, {"location": "https://example.com/redirected"}, b"redirecting"),
+                (200, {"content-type": "text/html"}, b"final response"),
+            ]
+
+            with patch('socket.getaddrinfo') as mock_getaddrinfo:
+                # Both hostnames resolve to the same IP
+                mock_getaddrinfo.side_effect = [
+                    [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443))],  # example.com:443
+                    [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443))],   # example.com (implicit)
+                ]
+
+                result = tool.execute(
+                    url="https://example.com:443/start",
+                    timeout=30,
+                    max_redirects=5,
+                    headers={"Authorization": "Bearer token"}
+                )
+
+                # Should succeed - same origin (ports normalized)
+                assert result.success is True
+                assert result.payload.get("status_code") == 200
+                assert mock_make_request.call_count == 2
+
+                # Verify Authorization header was NOT stripped (same origin)
+                second_call_headers = mock_make_request.call_args_list[1][1].get("headers", {})
+                assert second_call_headers.get("Authorization") == "Bearer token"
 
 
 class TestWebSearchToolSchemeValidation:
@@ -706,29 +892,224 @@ class TestSSRFProtection:
             assert "Private" in result.metadata.get("error", "")
 
     def test_dns_change_between_validation_and_connection(self):
-        """Test that resolution changing between validation and connection is handled."""
+        """Test that DNS rebinding is prevented by connection pinning.
+
+        This test exercises the real make_pinned_request() with mocked DNS/sockets
+        to verify that the socket connects to the validated IP, not a subsequently
+        resolved private address.
+        """""
         tool = HTTPFetchTool()
 
+        # Mock socket.getaddrinfo to return public IP for validation
+        # With proper pinning, no second DNS resolution occurs during connection
         with patch('socket.getaddrinfo') as mock_getaddrinfo:
-            # First call (validation) returns public IP
-            # Second call (actual connection) returns private IP
-            # With connection pinning, the validated IP is used for connection
-            mock_getaddrinfo.side_effect = [
-                [(socket.AF_INET, socket.SOCK_STREAM, 6, '', ('8.8.8.8', 0))],  # validation
-                [(socket.AF_INET, socket.SOCK_STREAM, 6, '', ('192.168.1.1', 0))],  # connection (not used due to pinning)
+            # Only one call expected - the validation call
+            # The connection phase uses the already-resolved/pinned IP
+            mock_getaddrinfo.return_value = [(socket.AF_INET, socket.SOCK_STREAM, 6, '', ('93.184.216.34', 0))]
+
+            # Mock socket creation to verify which IP is used for connection
+            with patch('socket.socket') as mock_socket_class:
+                mock_socket_instance = MagicMock()
+                mock_socket_class.return_value = mock_socket_instance
+
+                # Mock the connection to return successfully
+                mock_socket_instance.connect.return_value = None
+                mock_socket_instance.settimeout.return_value = None
+
+                # Mock the file-like response object
+                mock_response = MagicMock()
+                mock_response.status = 200
+                mock_response.getheaders.return_value = [('Content-Type', 'text/html')]
+                mock_response.read.return_value = b'test content'
+                mock_response.__enter__.return_value = mock_response
+                mock_response.__exit__.return_value = None
+
+                # Mock http.client.HTTPConnection
+                with patch('http.client.HTTPConnection') as mock_http_conn:
+                    mock_http_conn_instance = MagicMock()
+                    mock_http_conn.return_value = mock_http_conn_instance
+                    mock_http_conn_instance.request.return_value = None
+                    mock_http_conn_instance.getresponse.return_value = mock_response
+
+                    # Execute the request
+                    result = tool.execute(url="http://example.com/", timeout=30)
+
+                    # Should succeed because validation passed
+                    assert result.success is True
+
+                    # Verify that HTTPConnection was called with the validated hostname (not IP)
+                    # This confirms we're using connection pinning: connecting to validated IP
+                    # but preserving hostname for Host header and TLS SNI
+                    mock_http_conn.assert_called_once()
+                    call_args = mock_http_conn.call_args
+                    # First arg should be hostname, second should be port
+                    assert call_args[0][0] == 'example.com'  # hostname preserved
+                    assert call_args[0][1] == 80  # port for HTTP
+
+                    # Verify that the Host header is set correctly in the request
+                    # The headers passed to request() are in the third argument (or keyword)
+                    # We'll check the headers dict passed to the request method
+                    # The request method is called via mock_http_conn_instance.request
+                    # We can capture the headers from the call to request
+                    mock_http_conn_instance.request.assert_called_once()
+                    request_args = mock_http_conn_instance.request.call_args
+                    # request(method, path, body, headers)
+                    # The headers are the 4th argument (index 3) if present, else empty dict
+                    headers_passed = request_args[0][3] if len(request_args[0]) > 3 else request_args[1].get('headers', {})
+                    # Ensure Host header is present and correct
+                    assert headers_passed.get('Host') == 'example.com'
+
+                    # Verify socket.connect was called with the validated IP (93.184.216.34)
+                    # This confirms connection pinning: we connect to the validated IP
+                    mock_socket_instance.connect.assert_called_once()
+                    connect_args = mock_socket_instance.connect.call_args
+                    assert connect_args[0][0] == ('93.184.216.34', 80)  # (IP, port)
+
+                    # Verify that we made exactly one DNS call (validation only)
+                    # No second DNS resolution occurs during connection setup due to pinning
+                    assert mock_getaddrinfo.call_count == 1, "Expected exactly one DNS call (validation only) with IP pinning"
+
+    def test_dns_change_between_validation_and_connection_https(self):
+        """Test that DNS rebinding is prevented by connection pinning for HTTPS.
+
+        This test exercises the real make_pinned_request() with mocked DNS/sockets
+        to verify that the socket connects to the validated IP while preserving
+        the original hostname for TLS SNI and Host header.
+        """
+        tool = HTTPFetchTool()
+
+        # Mock socket.getaddrinfo to return public IP for validation
+        # With proper pinning, no second DNS resolution occurs during connection
+        with patch('socket.getaddrinfo') as mock_getaddrinfo:
+            # Only one call expected - the validation call
+            # The connection phase uses the already-resolved/pinned IP
+            mock_getaddrinfo.return_value = [(socket.AF_INET, socket.SOCK_STREAM, 6, '', ('93.184.216.34', 0))]
+
+            # Mock socket creation to verify which IP is used for connection
+            with patch('socket.socket') as mock_socket_class:
+                mock_socket_instance = MagicMock()
+                mock_socket_class.return_value = mock_socket_instance
+
+                # Mock the connection to return successfully
+                mock_socket_instance.connect.return_value = None
+                mock_socket_instance.settimeout.return_value = None
+
+                # Mock the file-like response object
+                mock_response = MagicMock()
+                mock_response.status = 200
+                mock_response.getheaders.return_value = [('Content-Type', 'text/html')]
+                mock_response.read.return_value = b'test content'
+                mock_response.__enter__.return_value = mock_response
+                mock_response.__exit__.return_value = None
+
+                # Mock SSL context and wrapping
+                mock_ssl_context = MagicMock()
+                mock_ssock = MagicMock()
+                mock_ssl_context.wrap_socket.return_value = mock_ssock
+
+                with patch('app.tools.web_tools.ssl.create_default_context', return_value=mock_ssl_context):
+                    # Mock http.client.HTTPSConnection
+                    with patch('http.client.HTTPSConnection') as mock_https_conn:
+                        mock_https_conn_instance = MagicMock()
+                        mock_https_conn.return_value = mock_https_conn_instance
+                        mock_https_conn_instance.request.return_value = None
+                        mock_https_conn_instance.getresponse.return_value = mock_response
+
+                        # Execute the request
+                        result = tool.execute(url="https://example.com/", timeout=30)
+
+                        # Should succeed because validation passed
+                        assert result.success is True
+                        assert result.payload.get("content_type") == "text/html"
+
+                        # Verify that HTTPSConnection was called with the validated hostname (not IP)
+                        # This confirms we're using connection pinning: connecting to validated IP
+                        # but preserving hostname for Host header and TLS SNI
+                        mock_https_conn.assert_called_once()
+                        call_args = mock_https_conn.call_args
+                        # First arg should be hostname, second should be port
+                        assert call_args[0][0] == 'example.com'  # hostname preserved
+                        assert call_args[0][1] == 443  # port for HTTPS
+
+                        # Verify that the Host header is set correctly in the request
+                        # The headers passed to request() are in the third argument (or keyword)
+                        # We'll check the headers dict passed to the request method
+                        # The request method is called via mock_https_conn_instance.request
+                        # We can capture the headers from the call to request
+                        mock_https_conn_instance.request.assert_called_once()
+                        request_args = mock_https_conn_instance.request.call_args
+                        # request(method, path, body, headers)
+                        # The headers are the 4th argument (index 3) if present, else empty dict
+                        headers_passed = request_args[0][3] if len(request_args[0]) > 3 else request_args[1].get('headers', {})
+                        # Ensure Host header is present and correct
+                        assert headers_passed.get('Host') == 'example.com'
+
+                        # Verify socket.connect was called with the validated IP (93.184.216.34)
+                        # This confirms connection pinning: we connect to the validated IP
+                        mock_socket_instance.connect.assert_called_once()
+                        connect_args = mock_socket_instance.connect.call_args
+                        assert connect_args[0][0] == ('93.184.216.34', 443)  # (IP, port)
+
+                        # Verify that wrap_socket was called with server_hostname="example.com" for TLS SNI
+                        mock_ssl_context.wrap_socket.assert_called_once()
+                        wrap_args = mock_ssl_context.wrap_socket.call_args
+                        # The server_hostname should be passed as a keyword argument
+                        assert wrap_args[1].get('server_hostname') == 'example.com'
+
+                        # Verify that we made exactly one DNS call (validation only)
+                        # No second DNS resolution occurs during connection setup due to pinning
+                        assert mock_getaddrinfo.call_count == 1, "Expected exactly one DNS call (validation only) with IP pinning"
+    def test_mixed_case_proxy_authorization_header_not_leaked_on_cross_origin_redirect(self):
+        """Test that mixed-case Proxy-Authorization header is stripped on cross-origin redirect."""
+        tool = HTTPFetchTool()
+
+        with patch('app.tools.web_tools.make_pinned_request') as mock_make_request:
+            # First request: to example.com (validation passes)
+            # Returns a redirect to evil.com (different origin)
+            mock_make_request.side_effect = [
+                (302, {"location": "https://evil.com/path"}, b"redirecting"),  # First hop
+                (200, {"content-type": "text/plain"}, b"final response"),    # Second hop
             ]
 
-            with patch('app.tools.web_tools.make_pinned_request') as mock_make_request:
-                mock_make_request.return_value = (200, {"Content-Type": "text/plain"}, b"content")
+            with patch('socket.getaddrinfo') as mock_getaddrinfo:
+                # Validation for example.com returns public IP
+                # Connection for example.com uses that IP (pinned)
+                # Validation for evil.com returns public IP
+                # Connection for evil.com uses that IP (pinned)
+                mock_getaddrinfo.side_effect = [
+                    # Validation: example.com
+                    [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 0))],
+                    # Connection: example.com (pinned to validated IP)
+                    [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443))],
+                    # Validation: evil.com
+                    [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 0))],  # Same IP for simplicity
+                    # Connection: evil.com (pinned to validated IP)
+                    [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443))],
+                ]
 
-                result = tool.execute(url="http://example.com/", timeout=30)
+                result = tool.execute(
+                    url="https://example.com/",
+                    timeout=30,
+                    max_redirects=5,
+                    headers={"Proxy-Authorization": "Bearer secret-token"}
+                )
 
-                # Connection pinning prevents DNS rebinding - validated IP should be used
                 assert result.success is True
-                # Verify make_pinned_request was called (meaning validation passed and connection attempted)
-                assert mock_make_request.called
-                # The mocked make_pinned_request should have been called with example.com
-                # This confirms the validation step allowed the request to proceed
+                assert result.payload.get("content_type") == "text/plain"
+                assert result.payload.get("status_code") == 200
+                assert mock_make_request.call_count == 2
+
+                # Verify Proxy-Authorization was stripped from second call (cross-origin)
+                # Check all case variants
+                second_call_headers = mock_make_request.call_args_list[1][1].get("headers", {})
+                assert "Proxy-Authorization" not in second_call_headers
+                assert "proxy-authorization" not in second_call_headers
+                assert "PROXY-AUTHORIZATION" not in second_call_headers
+                assert "PrOxY-aUtHoRiZaTiOn" not in second_call_headers
+
+                # Verify it WAS present in the first call (same-origin, no stripping)
+                first_call_headers = mock_make_request.call_args_list[0][1].get("headers", {})
+                assert first_call_headers.get("Proxy-Authorization") == "Bearer secret-token"
 
     def test_legitimate_public_requests_work(self):
         """Test that legitimate public HTTP/HTTPS requests work."""
@@ -832,7 +1213,7 @@ class TestHTTPCompatibility:
                 # Mock SSL context and wrapping
                 mock_ssl_context = MagicMock()
                 mock_ssock = MagicMock()
-                mock_ssl_context.return_value.wrap_socket.return_value = mock_ssock
+                mock_ssl_context.wrap_socket.return_value = mock_ssock
 
                 with patch('app.tools.web_tools.ssl.create_default_context', return_value=mock_ssl_context):
                     mock_response = MagicMock()
@@ -875,7 +1256,7 @@ class TestHTTPCompatibility:
                 # Mock SSL context and wrapping
                 mock_ssl_context = MagicMock()
                 mock_ssock = MagicMock()
-                mock_ssl_context.return_value.wrap_socket.return_value = mock_ssock
+                mock_ssl_context.wrap_socket.return_value = mock_ssock
 
                 with patch('app.tools.web_tools.ssl.create_default_context', return_value=mock_ssl_context):
                     mock_response = MagicMock()
@@ -919,7 +1300,7 @@ class TestHTTPCompatibility:
                 # Mock the SSL context creation and wrapping to avoid socket issues
                 mock_ssl_context = MagicMock()
                 mock_ssock = MagicMock()
-                mock_ssl_context.return_value.wrap_socket.return_value = mock_ssock
+                mock_ssl_context.wrap_socket.return_value = mock_ssock
 
                 with patch('app.tools.web_tools.ssl.create_default_context', return_value=mock_ssl_context):
                     # Create a proper mock HTTPResponse that returns bytes for read() and fp.readline()
@@ -972,7 +1353,7 @@ class TestHTTPCompatibility:
                 # Mock SSL context and wrapping
                 mock_ssl_context = MagicMock()
                 mock_ssock = MagicMock()
-                mock_ssl_context.return_value.wrap_socket.return_value = mock_ssock
+                mock_ssl_context.wrap_socket.return_value = mock_ssock
 
                 with patch('app.tools.web_tools.ssl.create_default_context', return_value=mock_ssl_context):
                     mock_response = MagicMock()

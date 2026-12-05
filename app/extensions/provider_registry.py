@@ -25,7 +25,7 @@ class ProviderConfigModel:
         provider_id: str,
         display_name: str,
         adapter_class: type,
-        api_key_env: Optional[str] = None,
+        api_key_env: str | None = None,
         enabled: bool = True,
         priority: int = 0,
         default_model: str = "",
@@ -153,7 +153,7 @@ class ProviderRegistryEnhanced(ProviderRegistry):
             results[provider_id] = self.register_from_config(provider_id)
         return results
     
-    def get_config(self, provider_id: str) -> Optional[ProviderConfigModel]:
+    def get_config(self, provider_id: str) -> ProviderConfigModel | None:
         """Get configuration for a provider."""
         return self._configs.get(provider_id)
     
@@ -238,7 +238,7 @@ def create_provider_registry() -> ProviderRegistryEnhanced:
 
 
 # Global instance
-_provider_registry: Optional[ProviderRegistryEnhanced] = None
+_provider_registry: ProviderRegistryEnhanced | None = None
 
 
 def get_provider_registry() -> ProviderRegistryEnhanced:

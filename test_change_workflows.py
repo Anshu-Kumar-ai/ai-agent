@@ -597,7 +597,7 @@ class TestPostChangeVerification(unittest.TestCase):
         self.assertIn('existing.txt', result.applied_files)
         
         # Verify content
-        with open(self.test_file, 'r') as f:
+        with open(self.test_file) as f:
             content = f.read()
         self.assertEqual(content, 'modified')
 
@@ -637,7 +637,7 @@ class TestRollback(unittest.TestCase):
         self.assertTrue(result.success)
         
         # Verify modified
-        with open(self.test_file, 'r') as f:
+        with open(self.test_file) as f:
             self.assertEqual(f.read(), 'modified')
         
         # Rollback
@@ -646,7 +646,7 @@ class TestRollback(unittest.TestCase):
         self.assertTrue(rollback_result.rollback_performed)
         
         # Verify restored
-        with open(self.test_file, 'r') as f:
+        with open(self.test_file) as f:
             self.assertEqual(f.read(), 'original')
     
     def test_rollback_after_external_modification_refused(self):
@@ -739,9 +739,9 @@ class TestGitStatePreservation(unittest.TestCase):
         self.assertTrue(result.success)
         
         # Verify both files have their changes
-        with open(new_file, 'r') as f:
+        with open(new_file) as f:
             self.assertEqual(f.read(), 'new')
-        with open(self.other_file, 'r') as f:
+        with open(self.other_file) as f:
             self.assertEqual(f.read(), 'modified other')
         
         # Git status should show both
@@ -1076,7 +1076,7 @@ class TestEndToEndWorkflows(unittest.TestCase):
         self.assertIn('preview content', preview['diffs'][0]['new_content'])
         
         # 4. Verify no files changed
-        with open(self.test_file, 'r') as f:
+        with open(self.test_file) as f:
             self.assertEqual(f.read(), 'original')
     
     def test_b_apply_approved_change(self):
@@ -1094,7 +1094,7 @@ class TestEndToEndWorkflows(unittest.TestCase):
         
         self.assertTrue(result.success)
         
-        with open(self.test_file, 'r') as f:
+        with open(self.test_file) as f:
             self.assertEqual(f.read(), 'approved content')
         
         verified, issues = self.manager.verify_proposal(proposal)
@@ -1163,13 +1163,13 @@ class TestEndToEndWorkflows(unittest.TestCase):
         self.manager.request_approval(proposal, 'test-user')
         self.manager.apply_proposal(proposal)
         
-        with open(self.test_file, 'r') as f:
+        with open(self.test_file) as f:
             self.assertEqual(f.read(), 'to rollback')
         
         rollback_result = self.manager.rollback_proposal(proposal)
         self.assertTrue(rollback_result.success)
         
-        with open(self.test_file, 'r') as f:
+        with open(self.test_file) as f:
             self.assertEqual(f.read(), 'original')
     
     def test_recovery_after_partial_application(self):
@@ -1192,9 +1192,9 @@ class TestEndToEndWorkflows(unittest.TestCase):
         self.assertEqual(set(result.applied_files), {'file1.txt', 'existing.txt'})
         
         # Verify both files
-        with open(os.path.join(self.workspace, 'file1.txt'), 'r') as f:
+        with open(os.path.join(self.workspace, 'file1.txt')) as f:
             self.assertEqual(f.read(), 'file1')
-        with open(self.test_file, 'r') as f:
+        with open(self.test_file) as f:
             self.assertEqual(f.read(), 'modified')
 
 
@@ -1237,7 +1237,7 @@ class TestFileChangeUtilities(unittest.TestCase):
         success = write_file_atomic(test_file, 'atomic content')
         self.assertTrue(success)
         
-        with open(test_file, 'r') as f:
+        with open(test_file) as f:
             self.assertEqual(f.read(), 'atomic content')
     
     def test_backup_file(self):
@@ -1250,7 +1250,7 @@ class TestFileChangeUtilities(unittest.TestCase):
         self.assertIsNotNone(backup_path)
         self.assertTrue(os.path.exists(backup_path))
         
-        with open(backup_path, 'r') as f:
+        with open(backup_path) as f:
             self.assertEqual(f.read(), 'original')
     
     def test_is_command_allowed(self):

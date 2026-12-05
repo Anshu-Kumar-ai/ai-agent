@@ -52,8 +52,8 @@ class RepairProposal:
     rationale: str
     risk_level: RepairRiskLevel
     validation_plan: List[ValidationStep] = field(default_factory=list)
-    observed_failure: Optional[ValidationResult] = None
-    failure_analysis: Optional[FailureAnalysisResult] = None
+    observed_failure: ValidationResult | None = None
+    failure_analysis: FailureAnalysisResult | None = None
     expected_success_criteria: List[str] = field(default_factory=list)
     rollback_strategy: str = "standard"
     created_at: datetime = field(default_factory=datetime.now)
@@ -322,7 +322,7 @@ class RepairProposalGenerator:
             if os.path.exists(full_path) and os.path.isfile(full_path):
                 try:
                     # Read the file content
-                    with open(full_path, 'r', encoding='utf-8') as f:
+                    with open(full_path, encoding='utf-8') as f:
                         original_content = f.read()
 
                     # Bound the content size to prevent excessive processing

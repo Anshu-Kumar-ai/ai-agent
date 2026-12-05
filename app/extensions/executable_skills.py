@@ -76,10 +76,10 @@ class SkillParameter:
     description: str = ""
     required: bool = True
     default: Any = None
-    enum: Optional[List[Any]] = None  # Allowed values
-    pattern: Optional[str] = None  # Regex pattern for strings
-    min_value: Optional[Union[int, float]] = None
-    max_value: Optional[Union[int, float]] = None
+    enum: List[Any] | None = None  # Allowed values
+    pattern: str | None = None  # Regex pattern for strings
+    min_value: int | float | None = None
+    max_value: int | float | None = None
     
     def validate(self, value: Any) -> bool:
         """Validate a value against this parameter schema."""
@@ -150,7 +150,7 @@ class WorkflowStep:
     """A single step in a skill workflow."""
     step_id: str
     tool: str  # Tool name (from tool registry)
-    capability: Optional[str] = None  # Capability this step satisfies
+    capability: str | None = None  # Capability this step satisfies
     args_template: Dict[str, Any] = field(default_factory=dict)  # Template with {param} placeholders
     produces: List[str] = field(default_factory=list)  # Output names for use in later steps
     requires: List[str] = field(default_factory=list)  # Input names required from previous steps
@@ -222,7 +222,7 @@ class ExecutableSkillContract:
     registered_at: str = field(default_factory=lambda: datetime.utcnow().isoformat())
     registered_by: str = "system"
     
-    def get_parameter(self, name: str) -> Optional[SkillParameter]:
+    def get_parameter(self, name: str) -> SkillParameter | None:
         """Get parameter by name."""
         for p in self.parameters:
             if p.name == name:
@@ -671,7 +671,7 @@ class ExecutableSkillRegistry:
             del self._executable_skills[skill_id]
         return result
     
-    def get(self, skill_id: str) -> Optional[ExecutableSkillContract]:
+    def get(self, skill_id: str) -> ExecutableSkillContract | None:
         """Get a skill by ID."""
         # Return the full executable skill from our storage
         return self._executable_skills.get(skill_id)

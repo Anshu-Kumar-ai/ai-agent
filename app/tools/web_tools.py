@@ -204,7 +204,7 @@ def make_pinned_request(url: str, method: str = "GET", headers: dict | None = No
             pass
 
     # Build Host header according to RFC 7230
-    default_port = 443 if parsed.scheme == 'https' else 80
+    default_port = 443 if parsed.scheme == "https" else 80
     include_port = port is not None and port != default_port
 
     if is_ipv6_literal:
@@ -218,8 +218,11 @@ def make_pinned_request(url: str, method: str = "GET", headers: dict | None = No
     else:
         host_header = host_part
 
-    request_headers.setdefault('Host', host_header)
-
+    # Remove any existing Host header (case-insensitive) then set canonical one
+    for header in list(request_headers.keys()):
+        if header.lower() == "host":
+            request_headers.pop(header, None)
+    request_headers["Host"] = host_header
     return conn.request(method, path, request_headers, body, use_tls=(parsed.scheme == 'https'), max_chars=max_chars)
 
 
@@ -265,6 +268,13 @@ class HTTPFetchTool(BaseTool):
             "timeout": {"type": "number", "description": "Timeout in seconds", "default": 30},
             "headers": {"type": "object", "description": "Optional HTTP headers", "additionalProperties": {"type": "string"}},
             "max_chars": {"type": "integer", "description": "Maximum characters to return (0 = no limit)", "default": 50000},
+            "max_redirects": {
+                "type": "integer",
+                "description": "Maximum number of redirects to follow",
+                "default": 0,
+                "minimum": 0,
+                "maximum": 20,
+            },
         },
         "required": ["url"]
     }
@@ -294,6 +304,17 @@ class HTTPFetchTool(BaseTool):
             for k, v in headers.items():
                 if not isinstance(k, str) or not isinstance(v, str):
                     return False, "Header keys and values must be strings"
+        # Validate max_redirects
+        # Validate max_redirects
+        if "max_redirects" not in arguments:
+            # Not provided, use default 0
+            max_redirects = 0
+        else:
+            max_redirects = arguments["max_redirects"]
+            if type(max_redirects) is not int:  # Reject booleans and non-integers
+                return False, 'max_redirects must be an integer'
+            if max_redirects < 0 or max_redirects > 20:
+                return False, 'max_redirects must be between 0 and 20'
         return True, ""
 
     @staticmethod
@@ -437,9 +458,20 @@ class HTTPFetchTool(BaseTool):
             }
         )
 
+
+    def _get_normalized_origin(self, parsed_url):
+        """Return normalized origin as scheme://hostname:effective_port
+        where effective_port is the actual port or default for scheme (80 for HTTP, 443 for HTTPS).
+        """
+        scheme = parsed_url.scheme
+        hostname = parsed_url.hostname
+        port = parsed_url.port
+        if port is None:
+            port = 443 if scheme == "https" else 80
+        return f"{scheme}://{hostname}:{port}"
     def _execute_with_validated_redirects(self, url: str, headers: dict,
-                                           timeout: float, max_chars: int,
-                                           max_redirects: int) -> tuple[int, dict, str]:
+                                            timeout: float, max_chars: int,
+                                            max_redirects: int) -> tuple[int, dict, str]:
         """Execute request with validated redirects.
 
         Manually follows redirects up to max_redirects, validating each destination
@@ -447,7 +479,11 @@ class HTTPFetchTool(BaseTool):
         """
         from urllib.parse import urlparse, urljoin
 
+        # Compute the original origin for sensitive header filtering
+        original_parsed = urlparse(url)
+        original_origin = self._get_normalized_origin(original_parsed)
         current_url = url
+        current_headers = dict(headers)  # Start with a copy of user headers
         redirect_count = 0
 
         while redirect_count <= max_redirects:
@@ -461,25 +497,28 @@ class HTTPFetchTool(BaseTool):
             if parsed.scheme not in ('http', 'https'):
                 raise ValueError(f"Redirect to unsupported scheme: {parsed.scheme}")
 
-            # Prepare headers for this hop - don't forward sensitive headers across origins
-            hop_headers = dict(headers)
-            # Remove headers that should not be forwarded to other origins
-            sensitive_headers = {'authorization', 'cookie', 'x-api-key', 'api-key', 'x-auth-token', 'authentication'}
-            for sensitive in sensitive_headers:
-                hop_headers.pop(sensitive, None)  # Case-insensitive removal
-                hop_headers.pop(sensitive.capitalize(), None)
-                hop_headers.pop(sensitive.upper(), None)
+            # Prepare headers for this hop - don't forward sensitive headers to other origins
+            hop_headers = dict(current_headers)
+            current_parsed = urlparse(current_url)
+            current_origin = self._get_normalized_origin(current_parsed)
+            if current_origin != original_origin:
+                # Remove headers that should not be forwarded to other origins (case-insensitive)
+                sensitive_headers = {'authorization', 'cookie', 'x-api-key', 'api-key', 'x-auth-token', 'authentication', 'proxy-authorization'}
+                sensitive_lower = {s.lower() for s in sensitive_headers}
+                for header in list(hop_headers.keys()):
+                    if header.lower() in sensitive_lower:
+                        hop_headers.pop(header, None)
 
             # Make request to validated destination
             try:
                 status_code, response_headers, content_bytes = make_pinned_request(
-                    current_url, method="GET", headers=hop_headers, timeout=timeout
+                    current_url, method="GET", headers=hop_headers, timeout=timeout, max_chars=max_chars
                 )
             except ValueError as e:
                 raise ValueError(f"SSRF protection on redirect: {e}")
 
             content = content_bytes.decode('utf-8', errors='replace')
-            content_type = response_headers.get('Content-Type', '')
+            content_type = response_headers.get('content-type', '')
 
             # Check for redirect
             if status_code in (301, 302, 303, 307, 308):
@@ -497,39 +536,19 @@ class HTTPFetchTool(BaseTool):
                 if parsed_current.scheme == 'https' and next_parsed.scheme == 'http':
                     raise ValueError(f"HTTPS-to-HTTP redirect not allowed: {current_url} -> {next_url}")
 
-                # Additionally, strip sensitive headers when crossing origin boundaries
-                # (Origin is scheme+host+port; redirect to different origin triggers this)
-                current_origin = f"{parsed_current.scheme}://{parsed_current.hostname}"
-                if parsed_current.port:
-                    current_origin += f":{parsed_current.port}"
-                next_origin = f"{next_parsed.scheme}://{next_parsed.hostname}"
-                if next_parsed.port:
-                    next_origin += f":{next_parsed.port}"
-                if current_origin != next_origin:
-                    # Remove headers that should not be forwarded to other origins
-                    sensitive_headers = {'authorization', 'cookie', 'x-api-key', 'api-key', 'x-auth-token', 'authentication'}
-                    for sensitive in sensitive_headers:
-                        hop_headers.pop(sensitive, None)  # Case-insensitive removal
-                        hop_headers.pop(sensitive.capitalize(), None)
-                        hop_headers.pop(sensitive.upper(), None)
-
+                # Update current_url for next iteration
+                current_url = next_url
+                # Carry forward the headers (possibly stripped) for the next hop
+                current_headers = hop_headers
                 redirect_count += 1
                 if redirect_count > max_redirects:
                     raise ValueError(f"Too many redirects ({max_redirects})")
-
-                # Update current_url for next iteration
-                current_url = next_url
                 continue
 
             # Not a redirect, return response
             break
 
-            # Not a redirect, return response
-            break
-
         return status_code, response_headers, content
-
-
 class WebSearchTool(BaseTool):
     """Search the web using a search API (DuckDuckGo HTML fallback)."""
 

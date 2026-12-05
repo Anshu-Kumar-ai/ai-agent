@@ -1,4 +1,4 @@
-with open('C:/Users/anshu/Agent/AI-Agent/app/tools/terminal_tools.py', 'r') as f:
+with open('C:/Users/anshu/Agent/AI-Agent/app/tools/terminal_tools.py') as f:
     content = f.read()
 
 lines = content.split('\n')

@@ -49,7 +49,7 @@ class FailureAnalysisRequest:
     affected_file_paths: List[str]  # Files that were changed or related to the failure
     test_names: List[str] = field(default_factory=list)  # Specific test names that failed
     source_excerpts: Dict[str, str] = field(default_factory=dict)  # Bounded source code excerpts
-    git_diff_info: Optional[str] = None  # Relevant Git diff information
+    git_diff_info: str | None = None  # Relevant Git diff information
     created_at: datetime = field(default_factory=datetime.now)
 
 
@@ -61,10 +61,10 @@ class FailureAnalysisResult:
     failure_summary: str
     evidence: List[Dict[str, Any]] = field(default_factory=list)
     affected_files: List[str] = field(default_factory=list)
-    likely_cause: Optional[str] = None
+    likely_cause: str | None = None
     hypotheses: List[Dict[str, Any]] = field(default_factory=list)
     confidence_level: ConfidenceLevel = ConfidenceLevel.LOW
-    suggested_next_step: Optional[str] = None
+    suggested_next_step: str | None = None
     code_change_justified: bool = False
     created_at: datetime = field(default_factory=datetime.now)
 
@@ -591,7 +591,7 @@ class FailureAnalyzerTool(ToolInterface):
         return hypotheses
 
     def _determine_likely_cause(self, hypotheses: List[Dict[str, Any]], 
-                              evidence: List[Dict[str, Any]]) -> Tuple[Optional[str], ConfidenceLevel]:
+                              evidence: List[Dict[str, Any]]) -> Tuple[str | None, ConfidenceLevel]:
         """Determine the most likely cause from hypotheses."""
         if not hypotheses:
             return None, ConfidenceLevel.LOW
@@ -651,7 +651,7 @@ class FailureAnalyzerTool(ToolInterface):
 
     def _suggest_next_step(self, hypotheses: List[Dict[str, Any]], 
                          evidence: List[Dict[str, Any]], 
-                         request: FailureAnalysisRequest) -> Optional[str]:
+                         request: FailureAnalysisRequest) -> str | None:
         """Suggest the next diagnostic step based on analysis."""
         if not hypotheses:
             return "Gather more validation output or test details"

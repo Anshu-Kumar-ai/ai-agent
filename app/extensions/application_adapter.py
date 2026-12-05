@@ -126,8 +126,8 @@ class BaseApplicationAdapter(ApplicationAdapterInterface):
         self._state = AdapterState.UNREGISTERED
         self._initialized = False
         self._available = False
-        self._last_error: Optional[str] = None
-        self._instance_id: Optional[str] = None  # For instance isolation
+        self._last_error: str | None = None
+        self._instance_id: str | None = None  # For instance isolation
     
     @property
     def adapter_id(self) -> str:
@@ -159,7 +159,7 @@ class BaseApplicationAdapter(ApplicationAdapterInterface):
         """Override in subclass to return supported capabilities."""
         return []
     
-    def get_last_error(self) -> Optional[str]:
+    def get_last_error(self) -> str | None:
         return self._last_error
     
     def _set_error(self, error: str) -> None:

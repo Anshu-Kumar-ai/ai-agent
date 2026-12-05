@@ -14,7 +14,7 @@ class ProviderConfiguration:
     provider_id: str
     display_name: str
     adapter_class: str  # Class name as string for dynamic loading
-    api_key_env: Optional[str] = None
+    api_key_env: str | None = None
     enabled: bool = True
     priority: int = 0
     default_model: str = ""
@@ -96,7 +96,7 @@ def get_default_provider_configs() -> List[ProviderConfiguration]:
     return DEFAULT_PROVIDER_CONFIGURATIONS.copy()
 
 
-def get_provider_config_by_id(provider_id: str) -> Optional[ProviderConfiguration]:
+def get_provider_config_by_id(provider_id: str) -> ProviderConfiguration | None:
     """Get a provider configuration by ID."""
     for config in DEFAULT_PROVIDER_CONFIGURATIONS:
         if config.provider_id == provider_id:

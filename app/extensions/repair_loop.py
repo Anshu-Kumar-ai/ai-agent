@@ -6,9 +6,10 @@ Orchestrates validation, failure analysis, repair proposal, and change managemen
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
-from typing import Any, Dict, List, Optional, Union
+from typing import Any, Dict, List, Optional, Union, Callable
 import hashlib
 import json
+import os
 from app.persistence.execution_journal import ExecutionJournal, ExecutionJournalEntry
 import uuid
 
@@ -91,19 +92,19 @@ class RepairLoopReport:
     workspace_root: str
     loop_id: str
     start_time: datetime
-    end_time: Optional[datetime] = None
-    outcome: Optional[RepairLoopOutcome] = None
+    end_time: datetime | None = None
+    outcome: RepairLoopOutcome | None = None
     iteration_count: int = 0
     max_iterations: int = 2
 
     # Step results
     validation_results: List[Dict[str, Any]] = field(default_factory=list)
-    failure_analysis: Optional[Dict[str, Any]] = None
-    repair_proposal: Optional[Dict[str, Any]] = None
-    change_proposal: Optional[Dict[str, Any]] = None
-    approval_record: Optional[Dict[str, Any]] = None
+    failure_analysis: Dict[str, Any] | None = None
+    repair_proposal: Dict[str, Any] | None = None
+    change_proposal: Dict[str, Any] | None = None
+    approval_record: Dict[str, Any] | None = None
     applied_changes: List[Dict[str, Any]] = field(default_factory=list)
-    rollback_outcome: Optional[Dict[str, Any]] = None
+    rollback_outcome: Dict[str, Any] | None = None
     post_validation_results: List[Dict[str, Any]] = field(default_factory=list)
 
     # Evidence and uncertainties
@@ -223,12 +224,12 @@ class SupervisedRepairLoop:
         self,
         workspace_root: str,
         task_id: str,
-        permission_manager: Optional[PermissionManager] = None,
-        approval_callback: Optional[callable] = None,
+        permission_manager: PermissionManager | None = None,
+        approval_callback: Callable[..., Any] | None = None,
         max_iterations: int = 2,
-        cancellation_token: Optional[callable] = None,
+        cancellation_token: Callable[..., Any] | None = None,
         approval_expiry_seconds: int = 3600,
-        execution_journal: Optional[ExecutionJournal] = None,
+        execution_journal: ExecutionJournal | None = None,
     ):
         """
         Initialize the supervised repair loop.
@@ -309,7 +310,7 @@ class SupervisedRepairLoop:
     def run(
         self,
         validation_request: ValidationRequest,
-        repair_request: Optional[RepairProposalRequest] = None,
+        repair_request: RepairProposalRequest | None = None,
     ) -> RepairLoopReport:
         """
         Execute the full supervised repair loop.
@@ -435,7 +436,7 @@ class SupervisedRepairLoop:
             self._finalize_report()
             return self.report
 
-    def _run_validation(self, validation_request: ValidationRequest) -> Optional[ValidationResult]:
+    def _run_validation(self, validation_request: ValidationRequest) -> ValidationResult | None:
         """Step 1: Run approved validation commands."""
         if self._check_cancellation():
             return None
@@ -461,7 +462,7 @@ class SupervisedRepairLoop:
         self,
         validation_result: ValidationResult,
         validation_request: ValidationRequest
-    ) -> Optional[FailureAnalysisResult]:
+    ) -> FailureAnalysisResult | None:
         """Step 2: Analyze the failure evidence."""
         if self._check_cancellation():
             return None
@@ -488,8 +489,8 @@ class SupervisedRepairLoop:
         validation_result: ValidationResult,
         validation_request: ValidationRequest,
         failure_analysis: FailureAnalysisResult,
-        repair_request: Optional[RepairProposalRequest],
-    ) -> Optional[RepairProposal]:
+        repair_request: RepairProposalRequest | None,
+    ) -> RepairProposal | None:
         """Step 3: Generate a minimal repair proposal."""
         if self._check_cancellation():
             return None
@@ -521,7 +522,7 @@ class SupervisedRepairLoop:
             self.report.uncertainties.append(f"Repair proposal generation error: {str(e)}")
             return None
 
-    def _convert_proposal(self, repair_proposal: RepairProposal) -> Optional[ChangeProposal]:
+    def _convert_proposal(self, repair_proposal: RepairProposal) -> ChangeProposal | None:
         """Step 4: Convert RepairProposal to ChangeProposal."""
         if self._check_cancellation():
             return None
@@ -561,7 +562,7 @@ class SupervisedRepairLoop:
             self.report.uncertainties.append(f"Proposal validation error: {str(e)}")
             return False
 
-    def _request_approval(self, change_proposal: ChangeProposal) -> Optional[Dict[str, Any]]:
+    def _request_approval(self, change_proposal: ChangeProposal) -> Dict[str, Any] | None:
         """Step 6: Request explicit approval tied to the proposal hash."""
         if self._check_cancellation():
             return None
@@ -653,7 +654,7 @@ class SupervisedRepairLoop:
         self._emit_event("repair_loop.approved", **approval_result)
         return approval_result
 
-    def _apply_changes(self, change_proposal: ChangeProposal) -> Optional[Dict[str, Any]]:
+    def _apply_changes(self, change_proposal: ChangeProposal) -> Dict[str, Any] | None:
         """Step 7: Apply approved changes using ChangeManager."""
         if self._check_cancellation():
             return None
@@ -676,7 +677,7 @@ class SupervisedRepairLoop:
         self,
         change_proposal: ChangeProposal,
         original_request: ValidationRequest
-    ) -> Optional[ValidationResult]:
+    ) -> ValidationResult | None:
         """Step 8: Rerun appropriate validation."""
         if self._check_cancellation():
             return None
@@ -721,7 +722,7 @@ class SupervisedRepairLoop:
         self._update_state(RepairLoopState.CANCELLED)
         self._emit_event("repair_loop.cancelled")
 
-    def _finalize_report(self, outcome: Optional[RepairLoopOutcome] = None) -> RepairLoopReport:
+    def _finalize_report(self, outcome: RepairLoopOutcome | None = None) -> RepairLoopReport:
         """Finalize and return the report."""
         if outcome:
             self.report.outcome = outcome

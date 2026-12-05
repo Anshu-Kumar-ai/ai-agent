@@ -50,8 +50,8 @@ class GitAdapter(BaseApplicationAdapter):
     def __init__(
         self,
         adapter_id: str = "git_adapter",
-        workspace_root: Optional[str] = None,
-        instance_id: Optional[str] = None
+        workspace_root: str | None = None,
+        instance_id: str | None = None
     ):
         display_name = "Git Adapter"
         super().__init__(adapter_id, "git", display_name)
@@ -59,11 +59,11 @@ class GitAdapter(BaseApplicationAdapter):
         self._instance_id = instance_id or str(uuid.uuid4())[:8]
         self._workspace_root = workspace_root or os.getcwd()
         self._git_executable = self._find_git_executable()
-        self._repo_info: Optional[GitRepoInfo] = None
+        self._repo_info: GitRepoInfo | None = None
         self._initialized = False
         self._available = False
 
-    def _find_git_executable(self) -> Optional[str]:
+    def _find_git_executable(self) -> str | None:
         """Find Git executable."""
         possible_paths = [
             r"C:\Users\anshu\AppData\Local\hermes\tools\git-2.53.0+3-win32-x64\cmd\git.exe",
@@ -137,7 +137,7 @@ class GitAdapter(BaseApplicationAdapter):
             self._set_error(f"Initialization failed: {e}")
             return False
 
-    def _detect_repository(self, path: str) -> Optional[GitRepoInfo]:
+    def _detect_repository(self, path: str) -> GitRepoInfo | None:
         """Safely detect Git repository."""
         if not path or not os.path.exists(path):
             return None
@@ -205,7 +205,7 @@ class GitAdapter(BaseApplicationAdapter):
         except Exception:
             return False
 
-    def _run_git_command(self, args: List[str], cwd: Optional[str] = None) -> Dict[str, Any]:
+    def _run_git_command(self, args: List[str], cwd: str | None = None) -> Dict[str, Any]:
         """Run a Git command safely with argument array (no shell=True)."""
         if not self._git_executable:
             return {"success": False, "error": "Git executable not available"}
@@ -551,7 +551,7 @@ class GitAdapterFactory:
         return adapter
 
     @classmethod
-    def get_adapter(cls, adapter_id: str) -> Optional[GitAdapter]:
+    def get_adapter(cls, adapter_id: str) -> GitAdapter | None:
         return cls._instances.get(adapter_id)
 
     @classmethod

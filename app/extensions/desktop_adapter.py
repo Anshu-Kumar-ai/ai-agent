@@ -37,7 +37,7 @@ class DesktopAdapter(BaseApplicationAdapter):
     def __init__(
         self,
         adapter_id: str = "desktop_adapter",
-        instance_id: Optional[str] = None
+        instance_id: str | None = None
     ):
         display_name = "Desktop Adapter (pywinauto)"
         super().__init__(adapter_id, "windows", display_name)
@@ -148,7 +148,7 @@ class DesktopAdapterFactory:
         return adapter
     
     @classmethod
-    def get_adapter(cls, adapter_id: str) -> Optional[DesktopAdapter]:
+    def get_adapter(cls, adapter_id: str) -> DesktopAdapter | None:
         """Get an existing adapter instance."""
         return cls._instances.get(adapter_id)
     

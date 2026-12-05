@@ -370,7 +370,7 @@ class TestNoShellExecution(unittest.TestCase):
             self.manager.apply_proposal(proposal)
 
         # The target file must be untouched
-        with open(os.path.join(self.workspace, "target.py"), "r") as f:
+        with open(os.path.join(self.workspace, "target.py")) as f:
             self.assertEqual(f.read(), "x = 1\n")
 
     def test_timeout_classification_preserved(self):

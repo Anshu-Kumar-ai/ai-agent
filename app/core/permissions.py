@@ -206,8 +206,12 @@ class PermissionManager:
         if tool_name_lower in {"orchestrator.delegate"}:
             return RiskLevel.HIGH
 
-        # RAG tools - MEDIUM risk
-        if tool_name_lower in {"rag.query", "rag.add", "rag.stats"}:
+                # Read-only RAG statistics - LOW risk
+        if tool_name_lower == "rag.stats":
+            return RiskLevel.LOW
+
+        # RAG query and knowledge-base updates remain MEDIUM risk
+        if tool_name_lower in {"rag.query", "rag.add"}:
             return RiskLevel.MEDIUM
 
         # Terminal - HIGH risk

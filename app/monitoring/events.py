@@ -63,14 +63,14 @@ class MonitorEvent:
     event_id: str
     timestamp: str  # ISO format
     event_type: str
-    task_id: Optional[str] = None
-    session_id: Optional[str] = None
-    provider: Optional[str] = None
-    model: Optional[str] = None
-    tool: Optional[str] = None
-    duration_ms: Optional[float] = None
-    success: Optional[bool] = None
-    error_type: Optional[str] = None
+    task_id: str | None = None
+    session_id: str | None = None
+    provider: str | None = None
+    model: str | None = None
+    tool: str | None = None
+    duration_ms: float | None = None
+    success: bool | None = None
+    error_type: str | None = None
     metadata: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -85,16 +85,16 @@ class MonitorEvent:
 
 def create_event(
     event_type: EventType,
-    task_id: Optional[str] = None,
-    session_id: Optional[str] = None,
-    provider: Optional[str] = None,
-    model: Optional[str] = None,
-    tool: Optional[str] = None,
-    duration_ms: Optional[float] = None,
-    success: Optional[bool] = None,
-    error_type: Optional[str] = None,
-    metadata: Optional[dict[str, Any]] = None,
-    timestamp: Optional[str] = None,
+    task_id: str | None = None,
+    session_id: str | None = None,
+    provider: str | None = None,
+    model: str | None = None,
+    tool: str | None = None,
+    duration_ms: float | None = None,
+    success: bool | None = None,
+    error_type: str | None = None,
+    metadata: dict[str, Any] | None = None,
+    timestamp: str | None = None,
 ) -> MonitorEvent:
     """Create a new monitoring event."""
     return MonitorEvent(
@@ -117,7 +117,6 @@ def create_event(
 SENSITIVE_KEYS = {
     "api_key",
     "apikey",
-    "api_key",
     "authorization",
     "auth_token",
     "access_token",

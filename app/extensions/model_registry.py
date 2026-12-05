@@ -110,20 +110,20 @@ class ModelRegistry:
             return True
         return False
     
-    def get_model(self, provider_id: str, model_id: str) -> Optional[ModelInfo]:
+    def get_model(self, provider_id: str, model_id: str) -> ModelInfo | None:
         """Get information about a specific model."""
         if provider_id in self._models and model_id in self._models[provider_id]:
             return self._models[provider_id][model_id]
         return None
     
-    def get_model_by_id(self, model_id: str) -> Optional[ModelInfo]:
+    def get_model_by_id(self, model_id: str) -> ModelInfo | None:
         """Get model information by model ID (searches across providers)."""
         if model_id in self._model_to_provider:
             provider_id = self._model_to_provider[model_id]
             return self.get_model(provider_id, model_id)
         return None
     
-    def list_models(self, provider_id: Optional[str] = None) -> List[ModelInfo]:
+    def list_models(self, provider_id: str | None = None) -> List[ModelInfo]:
         """List all models, optionally filtered by provider."""
         if provider_id:
             if provider_id in self._models:
@@ -153,7 +153,7 @@ class ModelRegistry:
         
         return available_models
     
-    def get_default_model(self, provider_id: str) -> Optional[str]:
+    def get_default_model(self, provider_id: str) -> str | None:
         """Get the default model for a provider."""
         # Check if we have a specific default configured
         provider_config = self.provider_registry.get_config(provider_id)

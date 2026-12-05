@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 
 
 
-from typing import Dict, List, Optional, Any, Tuple
+from typing import Dict, List, Optional, Any, Tuple, Callable
 
 
 
@@ -200,11 +200,11 @@ class FileChange:
 
 
 
-    expected_pre_hash: Optional[str] = None  # SHA256 of current content (None for create)
+    expected_pre_hash: str | None = None  # SHA256 of current content (None for create)
 
 
 
-    expected_post_hash: Optional[str] = None  # SHA256 of expected content after change
+    expected_post_hash: str | None = None  # SHA256 of expected content after change
 
 
 
@@ -284,7 +284,7 @@ class ValidationStep:
 
 
 
-    working_directory: Optional[str] = None  # Relative to workspace root
+    working_directory: str | None = None  # Relative to workspace root
 
 
 
@@ -404,19 +404,19 @@ class ChangeProposal:
 
 
 
-    approved_by: Optional[str] = None
+    approved_by: str | None = None
 
 
 
-    approval_timestamp: Optional[datetime] = None
+    approval_timestamp: datetime | None = None
 
 
 
-    approval_proposal_hash: Optional[str] = None  # Hash of proposal at approval time
+    approval_proposal_hash: str | None = None  # Hash of proposal at approval time
 
 
 
-    approval_id: Optional[str] = None
+    approval_id: str | None = None
 
 
 
@@ -1256,7 +1256,7 @@ def is_command_allowed(command: str) -> bool:
 
 
 
-def split_allowed_command(command: str) -> Optional[list]:
+def split_allowed_command(command: str) -> list | None:
 
 
 
@@ -1652,7 +1652,7 @@ def validate_workspace_path(workspace_root: str, target_path: str) -> tuple[bool
 
 
 
-def compute_file_hash(filepath: str) -> Optional[str]:
+def compute_file_hash(filepath: str) -> str | None:
 
 
 
@@ -1672,7 +1672,7 @@ def compute_file_hash(filepath: str) -> Optional[str]:
 
 
 
-    except (OSError, IOError):
+    except OSError:
 
 
 
@@ -1688,7 +1688,7 @@ def compute_file_hash(filepath: str) -> Optional[str]:
 
 
 
-def read_file_content(filepath: str) -> Optional[str]:
+def read_file_content(filepath: str) -> str | None:
 
 
 
@@ -1700,7 +1700,7 @@ def read_file_content(filepath: str) -> Optional[str]:
 
 
 
-        with open(filepath, 'r', encoding='utf-8') as f:
+        with open(filepath, encoding='utf-8') as f:
 
 
 
@@ -1708,7 +1708,7 @@ def read_file_content(filepath: str) -> Optional[str]:
 
 
 
-    except (OSError, IOError, UnicodeDecodeError):
+    except (OSError, UnicodeDecodeError):
 
 
 
@@ -1784,7 +1784,7 @@ def write_file_atomic(filepath: str, content: str) -> bool:
 
 
 
-    except (OSError, IOError):
+    except OSError:
 
 
 
@@ -1824,7 +1824,7 @@ def write_file_atomic(filepath: str, content: str) -> bool:
 
 
 
-def backup_file(filepath: str) -> Optional[str]:
+def backup_file(filepath: str) -> str | None:
 
 
 
@@ -1856,7 +1856,7 @@ def backup_file(filepath: str) -> Optional[str]:
 
 
 
-    except (OSError, IOError):
+    except OSError:
 
 
 
@@ -1984,19 +1984,19 @@ class ApprovalRequest:
 
 
 
-    expires_at: Optional[datetime] = None
+    expires_at: datetime | None = None
 
 
 
-    decided_at: Optional[datetime] = None
+    decided_at: datetime | None = None
 
 
 
-    decided_by: Optional[str] = None
+    decided_by: str | None = None
 
 
 
-    decision: Optional[str] = None  # "approved", "rejected"
+    decision: str | None = None  # "approved", "rejected"
 
 
 
@@ -2072,7 +2072,7 @@ class ApprovalDecision:
 
 
 
-    consumed_at: Optional[datetime] = None
+    consumed_at: datetime | None = None
 
 
 
@@ -2089,10 +2089,10 @@ class ApprovalGate:
 
     def __init__(
         self,
-        permission_manager: Optional[PermissionManager] = None,
+        permission_manager: PermissionManager | None = None,
         default_expiry_seconds: int = 3600,  # 1 hour
-        approval_callback: Optional[callable] = None,
-        execution_journal: Optional[ExecutionJournal] = None,
+        approval_callback: Callable[..., Any] | None = None,
+        execution_journal: ExecutionJournal | None = None,
     ):
         self.permission_manager = permission_manager
         self.default_expiry_seconds = default_expiry_seconds
@@ -2102,7 +2102,7 @@ class ApprovalGate:
         else:
             self.execution_journal = execution_journal
 
-    def _get_entry(self, approval_id: str) -> Optional[ExecutionJournalEntry]:
+    def _get_entry(self, approval_id: str) -> ExecutionJournalEntry | None:
         """Load the journal entry for the given approval ID.
         Uses approval_id as the execution_id in the journal."""
         return self.execution_journal.load_entry(approval_id)
@@ -2160,7 +2160,7 @@ class ApprovalGate:
             permission_scope=f"change.{proposal.risk_level.value}",
         )
 
-    def wait_for_approval(self, approval_id: str, cancellation_token: Optional[callable] = None, timeout: Optional[float] = None) -> ApprovalDecision:
+    def wait_for_approval(self, approval_id: str, cancellation_token: Callable[..., Any] | None = None, timeout: float | None = None) -> ApprovalDecision:
         """Wait for an approval decision."""
         import time
         from datetime import datetime
@@ -2291,7 +2291,7 @@ class ApprovalGate:
             return True
         except Exception:
             return False
-    def claim_approval(self, approval_id: str, proposal: Optional[ChangeProposal] = None) -> bool:
+    def claim_approval(self, approval_id: str, proposal: ChangeProposal | None = None) -> bool:
         """Claim an approval for execution, marking it as claimed and consumed.
 
         Returns True if the approval was successfully claimed, False otherwise.
@@ -2486,7 +2486,7 @@ class ApprovalGate:
         except Exception as e:
             # Log the error if needed
             return False
-    def get_decision(self, approval_id: str) -> Optional[ApprovalDecision]:
+    def get_decision(self, approval_id: str) -> ApprovalDecision | None:
         """Get a recorded decision."""
         entry = self._get_entry(approval_id)
         if entry is None:
@@ -2504,7 +2504,7 @@ class ApprovalGate:
             reason=entry.approval_decision_reason or "",
         )
 
-    def get_request(self, approval_id: str) -> Optional[ApprovalRequest]:
+    def get_request(self, approval_id: str) -> ApprovalRequest | None:
         """Get a recorded approval request (regardless of status)."""
         entry = self._get_entry(approval_id)
         if entry is None:
@@ -2529,7 +2529,7 @@ class ApprovalGate:
             permission_scope=entry.permission_scope,
         )
 
-    def validate_approval(self, approval_id: str, proposal: ChangeProposal, expected_approver: Optional[str] = None) -> Tuple[bool, str]:
+    def validate_approval(self, approval_id: str, proposal: ChangeProposal, expected_approver: str | None = None) -> Tuple[bool, str]:
         """Validate that an approval is valid for the given proposal."""
         entry = self._get_entry(approval_id)
         if entry is None:

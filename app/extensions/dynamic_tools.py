@@ -58,7 +58,7 @@ class EnhancedToolMetadata(ToolMetadata):
     """Extended tool metadata for dynamic tool system."""
     # Availability
     availability: ToolAvailability = ToolAvailability.AVAILABLE
-    availability_check: Optional[Callable[[], bool]] = None
+    availability_check: Callable[[], bool] | None = None
     
     # Lifecycle
     lifecycle_state: ToolLifecycleState = ToolLifecycleState.REGISTERED
@@ -71,10 +71,10 @@ class EnhancedToolMetadata(ToolMetadata):
     keywords: List[str] = field(default_factory=list)
     
     # Performance hints
-    estimated_duration_ms: Optional[int] = None
+    estimated_duration_ms: int | None = None
     
     # Output contract
-    output_contract: Optional[Dict[str, Any]] = None  # JSON Schema for output
+    output_contract: Dict[str, Any] | None = None  # JSON Schema for output
     
     # Monitoring
     emits_monitoring: bool = True
@@ -130,10 +130,10 @@ class ToolResult:
     """Standard tool execution result."""
     status: ToolResultStatus
     output: Any = None
-    error: Optional[str] = None
+    error: str | None = None
     metadata: Dict[str, Any] = field(default_factory=dict)
-    verification_info: Optional[Dict[str, Any]] = None
-    execution_duration_ms: Optional[int] = None
+    verification_info: Dict[str, Any] | None = None
+    execution_duration_ms: int | None = None
     tool_name: str = ""
     capability: str = ""
     
@@ -216,7 +216,7 @@ class DynamicToolRegistry:
     Supports registration, discovery, capability mapping, and validation.
     """
     
-    def __init__(self, extension_manager: Optional[ExtensionManager] = None):
+    def __init__(self, extension_manager: ExtensionManager | None = None):
         self._tool_registry = ToolExtensionRegistry()
         self._capability_registry = CapabilityRegistry()
         self._extension_manager = extension_manager
@@ -380,11 +380,11 @@ class DynamicToolRegistry:
             return self._tool_registry.unregister(tool_name)
         return False
     
-    def get_tool(self, tool_name: str) -> Optional[ToolInterface]:
+    def get_tool(self, tool_name: str) -> ToolInterface | None:
         """Get a tool by name."""
         return self._tool_registry.get(tool_name)
     
-    def get_metadata(self, tool_name: str) -> Optional[ToolMetadata]:
+    def get_metadata(self, tool_name: str) -> ToolMetadata | None:
         """Get tool metadata by name."""
         return self._tool_registry.get_metadata(tool_name)
     
@@ -414,11 +414,11 @@ class DynamicToolRegistry:
     
     def discover_tools(
         self,
-        capability: Optional[str] = None,
-        risk_level: Optional[str] = None,
+        capability: str | None = None,
+        risk_level: str | None = None,
         available_only: bool = True,
-        tags: Optional[List[str]] = None,
-        keywords: Optional[List[str]] = None,
+        tags: List[str] | None = None,
+        keywords: List[str] | None = None,
     ) -> List[Dict[str, Any]]:
         """
         Discover tools with filtering.
@@ -508,7 +508,7 @@ class DynamicToolRegistry:
             return True
         return False
     
-    def get_lifecycle_state(self, tool_name: str) -> Optional[ToolLifecycleState]:
+    def get_lifecycle_state(self, tool_name: str) -> ToolLifecycleState | None:
         """Get tool lifecycle state."""
         if tool_name in self._tool_registry._tools:
             return self._tool_registry._tools[tool_name].metadata.lifecycle_state
@@ -749,7 +749,7 @@ class DynamicToolExecutor:
         duration_ms: int,
         arguments: Dict[str, Any],
         output: Any,
-        error: Optional[str] = None,
+        error: str | None = None,
     ) -> None:
         """Emit execution monitoring event with sanitized data."""
         try:
@@ -894,7 +894,7 @@ class MockUnsafeTool(ToolInterface):
 # ============================================================
 
 def create_dynamic_extension_manager(
-    legacy_tool_registry: Optional[ToolRegistry] = None,
+    legacy_tool_registry: ToolRegistry | None = None,
 ) -> ExtensionManager:
     """Create ExtensionManager with dynamic tool registry."""
     manager = ExtensionManager()

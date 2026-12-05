@@ -22,8 +22,8 @@ class EventEmitter:
 
     def __init__(
         self,
-        store: Optional[MonitoringStore] = None,
-        session_id: Optional[str] = None,
+        store: MonitoringStore | None = None,
+        session_id: str | None = None,
         enabled: bool = True,
     ):
         self._store = store
@@ -39,7 +39,7 @@ class EventEmitter:
         return self._store
 
     @property
-    def session_id(self) -> Optional[str]:
+    def session_id(self) -> str | None:
         return self._session_id
 
     @session_id.setter
@@ -57,16 +57,16 @@ class EventEmitter:
     def emit(
         self,
         event_type: EventType,
-        task_id: Optional[str] = None,
-        provider: Optional[str] = None,
-        model: Optional[str] = None,
-        tool: Optional[str] = None,
-        duration_ms: Optional[float] = None,
-        success: Optional[bool] = None,
-        error_type: Optional[str] = None,
-        metadata: Optional[dict[str, Any]] = None,
+        task_id: str | None = None,
+        provider: str | None = None,
+        model: str | None = None,
+        tool: str | None = None,
+        duration_ms: float | None = None,
+        success: bool | None = None,
+        error_type: str | None = None,
+        metadata: dict[str, Any] | None = None,
         sanitize: bool = True,
-    ) -> Optional[MonitorEvent]:
+    ) -> MonitorEvent | None:
         """Emit a monitoring event. Returns the event if successful, None if disabled or failed."""
         if not self._enabled:
             return None
@@ -101,11 +101,11 @@ class EventEmitter:
     def measure(
         self,
         event_type: EventType,
-        task_id: Optional[str] = None,
-        provider: Optional[str] = None,
-        model: Optional[str] = None,
-        tool: Optional[str] = None,
-        metadata: Optional[dict[str, Any]] = None,
+        task_id: str | None = None,
+        provider: str | None = None,
+        model: str | None = None,
+        tool: str | None = None,
+        metadata: dict[str, Any] | None = None,
     ):
         """Context manager to measure duration and emit start/completion events."""
         start_time = time.perf_counter()
@@ -198,7 +198,7 @@ class EventEmitter:
 
 
 # Global emitter instance
-_emitter: Optional[EventEmitter] = None
+_emitter: EventEmitter | None = None
 
 
 def get_emitter() -> EventEmitter:
@@ -217,8 +217,8 @@ def set_emitter(emitter: EventEmitter) -> None:
 
 def configure_monitoring(
     enabled: bool = True,
-    session_id: Optional[str] = None,
-    db_path: Optional[str] = None,
+    session_id: str | None = None,
+    db_path: str | None = None,
 ) -> EventEmitter:
     """Configure global monitoring settings."""
     from app.monitoring.store import MonitoringStore, set_store
@@ -234,7 +234,7 @@ def configure_monitoring(
 
 # Convenience functions for common event types
 
-def emit_task_started(task_id: str, message: str, **kwargs) -> Optional[MonitorEvent]:
+def emit_task_started(task_id: str, message: str, **kwargs) -> MonitorEvent | None:
     """Emit task_started event."""
     return get_emitter().emit(
         EventType.TASK_STARTED,
@@ -243,7 +243,7 @@ def emit_task_started(task_id: str, message: str, **kwargs) -> Optional[MonitorE
     )
 
 
-def emit_task_completed(task_id: str, duration_ms: float, **kwargs) -> Optional[MonitorEvent]:
+def emit_task_completed(task_id: str, duration_ms: float, **kwargs) -> MonitorEvent | None:
     """Emit task_completed event."""
     return get_emitter().emit(
         EventType.TASK_COMPLETED,
@@ -254,7 +254,7 @@ def emit_task_completed(task_id: str, duration_ms: float, **kwargs) -> Optional[
     )
 
 
-def emit_task_failed(task_id: str, duration_ms: float, error: str, **kwargs) -> Optional[MonitorEvent]:
+def emit_task_failed(task_id: str, duration_ms: float, error: str, **kwargs) -> MonitorEvent | None:
     """Emit task_failed event."""
     return get_emitter().emit(
         EventType.TASK_FAILED,
@@ -269,9 +269,9 @@ def emit_task_failed(task_id: str, duration_ms: float, error: str, **kwargs) -> 
 def emit_provider_request(
     provider: str,
     model: str,
-    task_id: Optional[str] = None,
+    task_id: str | None = None,
     **kwargs,
-) -> Optional[MonitorEvent]:
+) -> MonitorEvent | None:
     """Emit provider_request event."""
     return get_emitter().emit(
         EventType.PROVIDER_REQUEST,
@@ -286,9 +286,9 @@ def emit_provider_success(
     provider: str,
     model: str,
     duration_ms: float,
-    task_id: Optional[str] = None,
+    task_id: str | None = None,
     **kwargs,
-) -> Optional[MonitorEvent]:
+) -> MonitorEvent | None:
     """Emit provider_success event."""
     return get_emitter().emit(
         EventType.PROVIDER_SUCCESS,
@@ -306,9 +306,9 @@ def emit_provider_failure(
     model: str,
     duration_ms: float,
     error_type: str,
-    task_id: Optional[str] = None,
+    task_id: str | None = None,
     **kwargs,
-) -> Optional[MonitorEvent]:
+) -> MonitorEvent | None:
     """Emit provider_failure event."""
     return get_emitter().emit(
         EventType.PROVIDER_FAILURE,
@@ -325,9 +325,9 @@ def emit_provider_failure(
 def emit_provider_fallback(
     from_provider: str,
     to_provider: str,
-    task_id: Optional[str] = None,
+    task_id: str | None = None,
     **kwargs,
-) -> Optional[MonitorEvent]:
+) -> MonitorEvent | None:
     """Emit provider_fallback event."""
     return get_emitter().emit(
         EventType.PROVIDER_FALLBACK,
@@ -340,9 +340,9 @@ def emit_provider_fallback(
 
 def emit_tool_started(
     tool: str,
-    task_id: Optional[str] = None,
+    task_id: str | None = None,
     **kwargs,
-) -> Optional[MonitorEvent]:
+) -> MonitorEvent | None:
     """Emit tool_started event."""
     return get_emitter().emit(
         EventType.TOOL_STARTED,
@@ -355,9 +355,9 @@ def emit_tool_started(
 def emit_tool_completed(
     tool: str,
     duration_ms: float,
-    task_id: Optional[str] = None,
+    task_id: str | None = None,
     **kwargs,
-) -> Optional[MonitorEvent]:
+) -> MonitorEvent | None:
     """Emit tool_completed event."""
     return get_emitter().emit(
         EventType.TOOL_COMPLETED,
@@ -373,9 +373,9 @@ def emit_tool_failed(
     tool: str,
     duration_ms: float,
     error_type: str,
-    task_id: Optional[str] = None,
+    task_id: str | None = None,
     **kwargs,
-) -> Optional[MonitorEvent]:
+) -> MonitorEvent | None:
     """Emit tool_failed event."""
     return get_emitter().emit(
         EventType.TOOL_FAILED,
@@ -391,9 +391,9 @@ def emit_tool_failed(
 def emit_permission_requested(
     tool: str,
     risk_level: str,
-    task_id: Optional[str] = None,
+    task_id: str | None = None,
     **kwargs,
-) -> Optional[MonitorEvent]:
+) -> MonitorEvent | None:
     """Emit permission_requested event."""
     return get_emitter().emit(
         EventType.PERMISSION_REQUESTED,
@@ -405,9 +405,9 @@ def emit_permission_requested(
 
 def emit_permission_granted(
     tool: str,
-    task_id: Optional[str] = None,
+    task_id: str | None = None,
     **kwargs,
-) -> Optional[MonitorEvent]:
+) -> MonitorEvent | None:
     """Emit permission_granted event."""
     return get_emitter().emit(
         EventType.PERMISSION_GRANTED,
@@ -420,9 +420,9 @@ def emit_permission_granted(
 
 def emit_permission_denied(
     tool: str,
-    task_id: Optional[str] = None,
+    task_id: str | None = None,
     **kwargs,
-) -> Optional[MonitorEvent]:
+) -> MonitorEvent | None:
     """Emit permission_denied event."""
     return get_emitter().emit(
         EventType.PERMISSION_DENIED,
@@ -435,10 +435,10 @@ def emit_permission_denied(
 
 def emit_memory_write(
     memory_type: str,
-    task_id: Optional[str] = None,
-    metadata: Optional[dict[str, Any]] = None,
+    task_id: str | None = None,
+    metadata: dict[str, Any] | None = None,
     **kwargs,
-) -> Optional[MonitorEvent]:
+) -> MonitorEvent | None:
     """Emit memory_write event."""
     combined_metadata = {**kwargs}
     if metadata:
@@ -455,7 +455,7 @@ def emit_attempt_created(
     task_id: str,
     attempt_num: int,
     **kwargs,
-) -> Optional[MonitorEvent]:
+) -> MonitorEvent | None:
     """Emit attempt_created event."""
     return get_emitter().emit(
         EventType.ATTEMPT_CREATED,
@@ -469,7 +469,7 @@ def emit_attempt_comparison(
     is_improvement: bool,
     score_delta: float,
     **kwargs,
-) -> Optional[MonitorEvent]:
+) -> MonitorEvent | None:
     """Emit attempt_comparison event."""
     return get_emitter().emit(
         EventType.ATTEMPT_COMPARISON,
@@ -481,9 +481,9 @@ def emit_attempt_comparison(
 
 def emit_local_model_activated(
     reason: str,
-    task_id: Optional[str] = None,
+    task_id: str | None = None,
     **kwargs,
-) -> Optional[MonitorEvent]:
+) -> MonitorEvent | None:
     """Emit local_model_activated event."""
     return get_emitter().emit(
         EventType.LOCAL_MODEL_ACTIVATED,
@@ -496,7 +496,7 @@ def emit_agent_loop_iteration(
     task_id: str,
     iteration: int,
     **kwargs,
-) -> Optional[MonitorEvent]:
+) -> MonitorEvent | None:
     """Emit agent_loop_iteration event."""
     return get_emitter().emit(
         EventType.AGENT_LOOP_ITERATION,
@@ -512,7 +512,7 @@ def emit_planning_goal_interpreted(
     goal: str,
     interpretation: str,
     **kwargs,
-) -> Optional[MonitorEvent]:
+) -> MonitorEvent | None:
     """Emit planning.goal_interpreted event."""
     return get_emitter().emit(
         EventType.PLANNING_GOAL_INTERPRETED,
@@ -525,7 +525,7 @@ def emit_planning_capabilities_discovered(
     task_id: str,
     capabilities: list[str],
     **kwargs,
-) -> Optional[MonitorEvent]:
+) -> MonitorEvent | None:
     """Emit planning.capabilities_discovered event."""
     return get_emitter().emit(
         EventType.PLANNING_CAPABILITIES_DISCOVERED,
@@ -539,7 +539,7 @@ def emit_planning_tools_ranked(
     tools: list[str],
     scores: list[float],
     **kwargs,
-) -> Optional[MonitorEvent]:
+) -> MonitorEvent | None:
     """Emit planning.tools_ranked event."""
     return get_emitter().emit(
         EventType.PLANNING_TOOLS_RANKED,
@@ -553,7 +553,7 @@ def emit_planning_memory_retrieved(
     memories_retrieved: int,
     reflections_used: int,
     **kwargs,
-) -> Optional[MonitorEvent]:
+) -> MonitorEvent | None:
     """Emit planning.memory_retrieved event."""
     return get_emitter().emit(
         EventType.PLANNING_MEMORY_RETRIEVED,
@@ -567,7 +567,7 @@ def emit_planning_skill_selected(
     skill_name: str,
     match_score: float,
     **kwargs,
-) -> Optional[MonitorEvent]:
+) -> MonitorEvent | None:
     """Emit planning.skill_selected event."""
     return get_emitter().emit(
         EventType.PLANNING_SKILL_SELECTED,
@@ -582,7 +582,7 @@ def emit_planning_plan_generated(
     version: int,
     steps: int,
     **kwargs,
-) -> Optional[MonitorEvent]:
+) -> MonitorEvent | None:
     """Emit planning.plan_generated event."""
     return get_emitter().emit(
         EventType.PLANNING_PLAN_GENERATED,
@@ -597,7 +597,7 @@ def emit_planning_plan_validated(
     valid: bool,
     issues: list[str],
     **kwargs,
-) -> Optional[MonitorEvent]:
+) -> MonitorEvent | None:
     """Emit planning.plan_validated event."""
     return get_emitter().emit(
         EventType.PLANNING_PLAN_VALIDATED,
@@ -612,7 +612,7 @@ def emit_planning_plan_rejected(
     plan_id: str,
     reason: str,
     **kwargs,
-) -> Optional[MonitorEvent]:
+) -> MonitorEvent | None:
     """Emit planning.plan_rejected event."""
     return get_emitter().emit(
         EventType.PLANNING_PLAN_REJECTED,
@@ -627,7 +627,7 @@ def emit_planning_plan_evaluated(
     plan_id: str,
     score: float,
     **kwargs,
-) -> Optional[MonitorEvent]:
+) -> MonitorEvent | None:
     """Emit planning.plan_evaluated event."""
     return get_emitter().emit(
         EventType.PLANNING_PLAN_EVALUATED,
@@ -643,7 +643,7 @@ def emit_planning_replan(
     failure_category: str,
     reason: str,
     **kwargs,
-) -> Optional[MonitorEvent]:
+) -> MonitorEvent | None:
     """Emit planning.replan event."""
     return get_emitter().emit(
         EventType.PLANNING_REPLAN,
@@ -663,7 +663,7 @@ def emit_planning_reflection_created(
     reflection_type: str,
     task_type: str,
     **kwargs,
-) -> Optional[MonitorEvent]:
+) -> MonitorEvent | None:
     """Emit planning.reflection_created event."""
     return get_emitter().emit(
         EventType.PLANNING_REFLECTION_CREATED,
@@ -677,7 +677,7 @@ def emit_planning_skill_updated(
     skill_name: str,
     success: bool,
     **kwargs,
-) -> Optional[MonitorEvent]:
+) -> MonitorEvent | None:
     """Emit planning.skill_updated event."""
     return get_emitter().emit(
         EventType.PLANNING_SKILL_UPDATED,
@@ -691,7 +691,7 @@ def emit_planning_capability_unavailable(
     task_id: str,
     capability: str,
     **kwargs,
-) -> Optional[MonitorEvent]:
+) -> MonitorEvent | None:
     """Emit planning.capability_unavailable event."""
     return get_emitter().emit(
         EventType.PLANNING_CAPABILITY_UNAVAILABLE,
@@ -705,9 +705,9 @@ def emit_planning_capability_unavailable(
 
 def emit_browser_session_created(
     session_id: str,
-    task_id: Optional[str] = None,
+    task_id: str | None = None,
     **kwargs,
-) -> Optional[MonitorEvent]:
+) -> MonitorEvent | None:
     """Emit browser_session_created event."""
     return get_emitter().emit(
         EventType.BROWSER_SESSION_CREATED,
@@ -719,9 +719,9 @@ def emit_browser_session_created(
 
 def emit_browser_session_closed(
     session_id: str,
-    task_id: Optional[str] = None,
+    task_id: str | None = None,
     **kwargs,
-) -> Optional[MonitorEvent]:
+) -> MonitorEvent | None:
     """Emit browser_session_closed event."""
     return get_emitter().emit(
         EventType.BROWSER_SESSION_CLOSED,
@@ -735,9 +735,9 @@ def emit_browser_tab_opened(
     session_id: str,
     tab_id: str,
     url: str,
-    task_id: Optional[str] = None,
+    task_id: str | None = None,
     **kwargs,
-) -> Optional[MonitorEvent]:
+) -> MonitorEvent | None:
     """Emit browser_tab_opened event."""
     return get_emitter().emit(
         EventType.BROWSER_TAB_OPENED,
@@ -750,9 +750,9 @@ def emit_browser_tab_opened(
 def emit_browser_tab_closed(
     session_id: str,
     tab_id: str,
-    task_id: Optional[str] = None,
+    task_id: str | None = None,
     **kwargs,
-) -> Optional[MonitorEvent]:
+) -> MonitorEvent | None:
     """Emit browser_tab_closed event."""
     return get_emitter().emit(
         EventType.BROWSER_TAB_CLOSED,
@@ -766,9 +766,9 @@ def emit_browser_navigation(
     session_id: str,
     tab_id: str,
     url: str,
-    task_id: Optional[str] = None,
+    task_id: str | None = None,
     **kwargs,
-) -> Optional[MonitorEvent]:
+) -> MonitorEvent | None:
     """Emit browser_navigation event."""
     return get_emitter().emit(
         EventType.BROWSER_NAVIGATION,
@@ -782,11 +782,11 @@ def emit_browser_action(
     session_id: str,
     tab_id: str,
     action_type: str,
-    task_id: Optional[str] = None,
-    success: Optional[bool] = None,
-    duration_ms: Optional[float] = None,
+    task_id: str | None = None,
+    success: bool | None = None,
+    duration_ms: float | None = None,
     **kwargs,
-) -> Optional[MonitorEvent]:
+) -> MonitorEvent | None:
     """Emit browser_action event."""
     emitter = get_emitter()
     original_session_id = emitter.session_id
@@ -808,9 +808,9 @@ def emit_browser_error(
     session_id: str,
     tab_id: str,
     error_type: str,
-    task_id: Optional[str] = None,
+    task_id: str | None = None,
     **kwargs,
-) -> Optional[MonitorEvent]:
+) -> MonitorEvent | None:
     """Emit browser_error event."""
     emitter = get_emitter()
     original_session_id = emitter.session_id
@@ -831,9 +831,9 @@ def emit_browser_error(
 
 def emit_desktop_application_opened(
     executable: str,
-    task_id: Optional[str] = None,
+    task_id: str | None = None,
     **kwargs,
-) -> Optional[MonitorEvent]:
+) -> MonitorEvent | None:
     """Emit desktop_application_opened event."""
     return get_emitter().emit(
         EventType.DESKTOP_APPLICATION_OPENED,
@@ -846,9 +846,9 @@ def emit_desktop_application_opened(
 
 def emit_desktop_window_changed(
     window_title: str,
-    task_id: Optional[str] = None,
+    task_id: str | None = None,
     **kwargs,
-) -> Optional[MonitorEvent]:
+) -> MonitorEvent | None:
     """Emit desktop_window_changed event."""
     return get_emitter().emit(
         EventType.DESKTOP_WINDOW_CHANGED,
@@ -859,11 +859,11 @@ def emit_desktop_window_changed(
 
 def emit_desktop_action(
     action_type: str,
-    task_id: Optional[str] = None,
-    success: Optional[bool] = None,
-    duration_ms: Optional[float] = None,
+    task_id: str | None = None,
+    success: bool | None = None,
+    duration_ms: float | None = None,
     **kwargs,
-) -> Optional[MonitorEvent]:
+) -> MonitorEvent | None:
     """Emit desktop_action event."""
     return get_emitter().emit(
         EventType.DESKTOP_ACTION,
@@ -877,9 +877,9 @@ def emit_desktop_action(
 
 def emit_desktop_error(
     error_type: str,
-    task_id: Optional[str] = None,
+    task_id: str | None = None,
     **kwargs,
-) -> Optional[MonitorEvent]:
+) -> MonitorEvent | None:
     """Emit desktop_error event."""
     return get_emitter().emit(
         EventType.DESKTOP_ERROR,
@@ -894,10 +894,10 @@ def emit_desktop_error(
 
 def monitored(
     event_type: EventType,
-    task_id_getter: Optional[Callable[[], Optional[str]]] = None,
-    tool_getter: Optional[Callable[[], Optional[str]]] = None,
-    provider_getter: Optional[Callable[[], Optional[str]]] = None,
-    model_getter: Optional[Callable[[], Optional[str]]] = None,
+    task_id_getter: Callable[[], str | None] | None = None,
+    tool_getter: Callable[[], str | None] | None = None,
+    provider_getter: Callable[[], str | None] | None = None,
+    model_getter: Callable[[], str | None] | None = None,
 ):
     """Decorator to automatically emit start/completion events for a function."""
     def decorator(func):

@@ -37,7 +37,7 @@ class BrowserAdapter(BaseApplicationAdapter):
         self,
         adapter_id: str = "browser_adapter",
         headless: bool = True,
-        instance_id: Optional[str] = None
+        instance_id: str | None = None
     ):
         display_name = "Browser Adapter (Playwright)"
         super().__init__(adapter_id, "chromium", display_name)
@@ -162,7 +162,7 @@ class BrowserAdapterFactory:
         return adapter
     
     @classmethod
-    def get_adapter(cls, adapter_id: str) -> Optional[BrowserAdapter]:
+    def get_adapter(cls, adapter_id: str) -> BrowserAdapter | None:
         """Get an existing adapter instance."""
         return cls._instances.get(adapter_id)
     

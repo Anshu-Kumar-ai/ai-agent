@@ -30,7 +30,7 @@ from app.monitoring.emitter import (
 from app.monitoring.events import sanitize_metadata
 
 
-def configure_agent_monitoring(agent, session_id: Optional[str] = None) -> EventEmitter:
+def configure_agent_monitoring(agent, session_id: str | None = None) -> EventEmitter:
     """Configure monitoring for an Agent instance."""
     emitter = get_emitter()
     emitter.session_id = session_id or str(uuid.uuid4())[:8]
@@ -245,7 +245,7 @@ def configure_agent_loop_monitoring(agent_loop) -> None:
     agent_loop.run = monitored_run
 
 
-def instrument_agent(agent, session_id: Optional[str] = None) -> EventEmitter:
+def instrument_agent(agent, session_id: str | None = None) -> EventEmitter:
     """Fully instrument an Agent with monitoring."""
     emitter = configure_agent_monitoring(agent, session_id)
 

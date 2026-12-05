@@ -4,7 +4,7 @@ Provides bounded validation command execution for test-guided repair workflows.
 """
 
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Any
+from typing import Dict, List, Optional, Any, Callable
 from enum import Enum
 from datetime import datetime
 import subprocess
@@ -61,7 +61,7 @@ class ValidationRequest:
     max_output_size: int = 10000  # Maximum stdout/stderr size to capture
     max_retry_count: int = 0
     expected_result: ValidationStatus = ValidationStatus.PASSED
-    cancellation_token: Optional[Any] = None
+    cancellation_token: Any | None = None
     created_at: datetime = field(default_factory=datetime.now)
 
     def to_dict(self) -> Dict[str, Any]:
@@ -84,7 +84,7 @@ class ValidationResult:
     validation_id: str
     task_id: str
     status: ValidationStatus
-    exit_code: Optional[int] = None
+    exit_code: int | None = None
     duration_seconds: float = 0.0
     stdout: str = ""
     stderr: str = ""
@@ -92,7 +92,7 @@ class ValidationResult:
     test_counts: Dict[str, int] = field(default_factory=dict)
     truncated: bool = False
     sanitized_diagnostics: str = ""
-    validation_request: Optional[ValidationRequest] = None
+    validation_request: ValidationRequest | None = None
     executed_at: datetime = field(default_factory=datetime.now)
 
 
@@ -102,7 +102,7 @@ class ValidationTool(ToolInterface):
     Integrates with existing DynamicToolRegistry and PermissionManager.
     """
 
-    def __init__(self, permission_manager: Optional[PermissionManager] = None):
+    def __init__(self, permission_manager: PermissionManager | None = None):
         self.permission_manager = permission_manager
         self._metadata = EnhancedToolMetadata(
             name="validation_executor",
@@ -196,7 +196,7 @@ class ValidationTool(ToolInterface):
         """Check if validation tool is available."""
         return True  # Always available if dependencies are met
 
-    def _execute_validation(self, request: ValidationRequest, cancellation_token: Optional[callable] = None) -> ValidationResult:
+    def _execute_validation(self, request: ValidationRequest, cancellation_token: Callable[..., Any] | None = None) -> ValidationResult:
         """Execute a bounded validation command with retry support."""
         start_time = time.monotonic()
         overall_deadline = start_time + request.timeout_seconds * (request.max_retry_count + 1)
@@ -301,7 +301,7 @@ class ValidationTool(ToolInterface):
         self,
         request: ValidationRequest,
         attempt_timeout: float,
-        cancellation_token: Optional[callable],
+        cancellation_token: Callable[..., Any] | None,
         start_time: float,
     ) -> ValidationResult:
         """Execute a single validation attempt."""
@@ -650,7 +650,7 @@ class ValidationTool(ToolInterface):
         }
 
 
-def create_validation_tool(permission_manager: Optional[PermissionManager] = None) -> ValidationTool:
+def create_validation_tool(permission_manager: PermissionManager | None = None) -> ValidationTool:
     """Factory function to create a validation tool instance."""
     return ValidationTool(permission_manager)
 

@@ -691,7 +691,7 @@ def test_successful_application():
         assert result.error is None
         
         # Verify the file was actually changed
-        with open(test_file, 'r') as f:
+        with open(test_file) as f:
             content = f.read()
         assert "# Modified content\nx = 2\n" == content
         
@@ -857,7 +857,7 @@ def test_rollback():
         assert result.success == True
         
         # Verify the file was changed
-        with open(test_file, 'r') as f:
+        with open(test_file) as f:
             content = f.read()
         assert "# Modified content\nx = 2\n" == content
         
@@ -869,7 +869,7 @@ def test_rollback():
         assert "test.py" in rollback_result.applied_files
         
         # Verify the file was restored to original content
-        with open(test_file, 'r') as f:
+        with open(test_file) as f:
             content = f.read()
         assert "# Original content\nx = 1\n" == content
         
@@ -1180,12 +1180,12 @@ def test_preservation_of_unrelated_changes():
         assert "file2.py" not in result.applied_files  # Should not touch file2
         
         # Verify file1 was changed as expected
-        with open(file1, 'r') as f:
+        with open(file1) as f:
             content1 = f.read()
         assert "# File 1 - was changed\nx = 2\n" == content1
         
         # Verify file2 was preserved (our externally applied change should remain)
-        with open(file2, 'r') as f:
+        with open(file2) as f:
             content2 = f.read()
         assert "# File 2 - was changed externally\ny = 99\n" == content2
         

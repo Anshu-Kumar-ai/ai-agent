@@ -40,7 +40,7 @@ class GitHubAdapter(BaseApplicationAdapter):
     def __init__(
         self,
         adapter_id: str = "github_adapter",
-        instance_id: Optional[str] = None
+        instance_id: str | None = None
     ):
         display_name = "GitHub Adapter"
         super().__init__(adapter_id, "github", display_name)
@@ -53,7 +53,7 @@ class GitHubAdapter(BaseApplicationAdapter):
         self._max_retries = 2
         
         # Repository allowlist configuration
-        self._allowed_repositories: Optional[Set[str]] = None
+        self._allowed_repositories: Set[str] | None = None
         self._allowlist_configured = False
         self._load_allowlist_from_env()
 
@@ -151,7 +151,7 @@ class GitHubAdapter(BaseApplicationAdapter):
         self._mark_initialized()
         return True
     
-    def _make_request(self, endpoint: str, params: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    def _make_request(self, endpoint: str, params: Dict[str, Any] | None = None) -> Dict[str, Any]:
         """Make a GET request to the GitHub API."""
         url = f"{self._api_base}{endpoint}"
         if params:
@@ -215,7 +215,7 @@ class GitHubAdapter(BaseApplicationAdapter):
         # Should not reach here
         return {"success": False, "error": "Max retries exceeded"}
     
-    def _validate_repository(self, owner: str, repo: str) -> Optional[str]:
+    def _validate_repository(self, owner: str, repo: str) -> str | None:
         """Validate owner and repository name."""
         if not owner or not repo:
             return "Owner and repository name are required"
@@ -234,7 +234,7 @@ class GitHubAdapter(BaseApplicationAdapter):
             return "Invalid owner or repository name"
         return None
 
-    def _validate_repository_and_authorization(self, owner: str, repo: str) -> Optional[str]:
+    def _validate_repository_and_authorization(self, owner: str, repo: str) -> str | None:
         """Validate owner/repository name and check authorization against allowlist."""
         # First do basic validation
         validation_error = self._validate_repository(owner, repo)
@@ -764,7 +764,7 @@ class GitHubAdapterFactory:
         return adapter
     
     @classmethod
-    def get_adapter(cls, adapter_id: str) -> Optional[GitHubAdapter]:
+    def get_adapter(cls, adapter_id: str) -> GitHubAdapter | None:
         return cls._instances.get(adapter_id)
     
     @classmethod

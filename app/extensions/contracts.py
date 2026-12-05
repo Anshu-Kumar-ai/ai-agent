@@ -64,10 +64,10 @@ class ToolMetadata:
     description: str
     capability: str  # Capability category this tool satisfies
     arguments: Dict[str, Any]  # JSON Schema for tool arguments
-    output_schema: Optional[Dict[str, Any]] = None  # JSON Schema for tool output
+    output_schema: Dict[str, Any] | None = None  # JSON Schema for tool output
     risk_level: str = "low"  # Risk level: low, medium, high
     side_effects: List[str] = field(default_factory=list)  # Descriptions of side effects
-    permission_required: Optional[str] = None  # Permission name required to use this tool
+    permission_required: str | None = None  # Permission name required to use this tool
     verification_required: bool = False  # Whether output requires verification
     availability_requirements: List[str] = field(default_factory=list)  # External requirements (e.g., 'playwright')
 

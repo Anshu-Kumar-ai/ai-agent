@@ -98,7 +98,7 @@ class ProviderRegistry:
             return True
         return False
 
-    def get(self, provider_id: str) -> Optional[ProviderInterface]:
+    def get(self, provider_id: str) -> ProviderInterface | None:
         """Get a provider by ID."""
         return self._providers.get(provider_id)
 
@@ -227,12 +227,12 @@ class ToolExtensionRegistry:
             return True
         return False
 
-    def get(self, tool_name: str) -> Optional[ToolInterface]:
+    def get(self, tool_name: str) -> ToolInterface | None:
         """Get a tool by name."""
         reg = self._tools.get(tool_name)
         return reg.tool if reg else None
 
-    def get_metadata(self, tool_name: str) -> Optional[ToolMetadata]:
+    def get_metadata(self, tool_name: str) -> ToolMetadata | None:
         """Get tool metadata by name."""
         reg = self._tools.get(tool_name)
         return reg.metadata if reg else None
@@ -319,7 +319,7 @@ class CapabilityRegistry:
             return True
         return False
 
-    def get(self, capability_name: str) -> Optional[ToolCapability]:
+    def get(self, capability_name: str) -> ToolCapability | None:
         """Get a capability by name."""
         return self._capabilities.get(capability_name)
 
@@ -411,7 +411,7 @@ class SkillExtensionRegistry:
             return True
         return False
 
-    def get(self, skill_name: str) -> Optional[SkillContract]:
+    def get(self, skill_name: str) -> SkillContract | None:
         """Get a skill by name."""
         return self._skills.get(skill_name)
 
@@ -533,7 +533,7 @@ class ApplicationAdapterRegistry:
             return True
         return False
 
-    def get(self, adapter_id: str) -> Optional[ApplicationAdapterInterface]:
+    def get(self, adapter_id: str) -> ApplicationAdapterInterface | None:
         """Get an adapter by ID."""
         return self._adapters.get(adapter_id)
 
@@ -734,7 +734,7 @@ class LegacyToolAdapter(ToolInterface):
         }
         return effects.get(capability, [])
 
-    def _infer_permission(self, capability: str) -> Optional[str]:
+    def _infer_permission(self, capability: str) -> str | None:
         """Infer required permission from capability."""
         permissions = {
             "filesystem": "fs.write",

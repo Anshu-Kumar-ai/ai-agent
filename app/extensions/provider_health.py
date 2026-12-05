@@ -180,7 +180,7 @@ class ProviderHealthTracker:
         metrics = self.get_or_create_metrics(provider_id, model_id)
         metrics.record_failure(exception, latency_ms)
     
-    def get_metrics(self, provider_id: str, model_id: str) -> Optional[ProviderHealthMetrics]:
+    def get_metrics(self, provider_id: str, model_id: str) -> ProviderHealthMetrics | None:
         """Get health metrics for a provider/model."""
         key = f"{provider_id}:{model_id}"
         with self._lock:
@@ -209,7 +209,7 @@ class ProviderHealthTracker:
 
 
 # Global instance
-_health_tracker: Optional[ProviderHealthTracker] = None
+_health_tracker: ProviderHealthTracker | None = None
 
 
 def get_provider_health_tracker() -> ProviderHealthTracker:

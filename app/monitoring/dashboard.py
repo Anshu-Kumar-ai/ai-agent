@@ -267,7 +267,7 @@ INDEX_HTML = """
 """
 
 
-def create_dashboard_app(store: Optional[MonitoringStore] = None) -> Flask:
+def create_dashboard_app(store: MonitoringStore | None = None) -> Flask:
     """Create the Flask dashboard application."""
     app = Flask(__name__)
 
@@ -331,7 +331,7 @@ def create_dashboard_app(store: Optional[MonitoringStore] = None) -> Flask:
     return app
 
 
-def _parse_time_range(range_str: str) -> Optional[datetime]:
+def _parse_time_range(range_str: str) -> datetime | None:
     """Parse time range string to datetime."""
     now = datetime.utcnow()
     if range_str == "1h":
@@ -348,7 +348,7 @@ def _parse_time_range(range_str: str) -> Optional[datetime]:
 def run_dashboard(
     host: str = "127.0.0.1",
     port: int = 8080,
-    db_path: Optional[str] = None,
+    db_path: str | None = None,
     debug: bool = False,
 ) -> None:
     """Run the dashboard server."""

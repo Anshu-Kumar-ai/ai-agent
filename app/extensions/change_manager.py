@@ -88,8 +88,8 @@ class ChangeResult:
     failed_files: List[str] = field(default_factory=list)
     validation_results: List[Dict[str, Any]] = field(default_factory=list)
     rollback_performed: bool = False
-    error: Optional[str] = None
-    error_category: Optional[str] = None
+    error: str | None = None
+    error_category: str | None = None
     duration_seconds: float = 0.0
 
 
@@ -104,11 +104,11 @@ class ChangeManager:
     def __init__(
         self,
         workspace_root: str,
-        permission_manager: Optional[PermissionManager] = None,
-        git_adapter: Optional[GitAdapter] = None,
-        cancellation_token: Optional[Any] = None,
-        approval_gate: Optional[ApprovalGate] = None,
-        execution_journal: Optional[ExecutionJournal] = None,
+        permission_manager: PermissionManager | None = None,
+        git_adapter: GitAdapter | None = None,
+        cancellation_token: Any | None = None,
+        approval_gate: ApprovalGate | None = None,
+        execution_journal: ExecutionJournal | None = None,
         approval_expiry_seconds: int = 3600,
     ):
         self.workspace_root = os.path.abspath(workspace_root)
@@ -846,7 +846,7 @@ def create_change_proposal(
     changes: List[Dict[str, Any]],
     rationale: str,
     risk_level: RiskLevel = RiskLevel.MEDIUM,
-    validation_plan: Optional[List[Dict[str, Any]]] = None
+    validation_plan: List[Dict[str, Any]] | None = None
 ) -> ChangeProposal:
     """
     Factory function to create a ChangeProposal from simpler data.

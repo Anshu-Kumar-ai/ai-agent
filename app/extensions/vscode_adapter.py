@@ -42,8 +42,8 @@ class VSCodeAdapter(BaseApplicationAdapter):
     def __init__(
         self,
         adapter_id: str = "vscode_adapter",
-        workspace_root: Optional[str] = None,
-        instance_id: Optional[str] = None
+        workspace_root: str | None = None,
+        instance_id: str | None = None
     ):
         display_name = "VS Code Adapter"
         super().__init__(adapter_id, "vscode", display_name)
@@ -57,7 +57,7 @@ class VSCodeAdapter(BaseApplicationAdapter):
         self._available = False
 
     
-    def _find_vscode_executable(self) -> Optional[str]:
+    def _find_vscode_executable(self) -> str | None:
             """Find VS Code native executable only.
 
             SECURITY REMEDIATION (Stage 32 follow-up): previously invoked each
@@ -375,7 +375,7 @@ class VSCodeAdapter(BaseApplicationAdapter):
         
         # Read file
         try:
-            with open(filepath, 'r', encoding='utf-8') as f:
+            with open(filepath, encoding='utf-8') as f:
                 content = f.read()
             
             return {
@@ -552,7 +552,7 @@ class VSCodeAdapterFactory:
         return adapter
     
     @classmethod
-    def get_adapter(cls, adapter_id: str) -> Optional[VSCodeAdapter]:
+    def get_adapter(cls, adapter_id: str) -> VSCodeAdapter | None:
         return cls._instances.get(adapter_id)
     
     @classmethod

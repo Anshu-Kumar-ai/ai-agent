@@ -55,9 +55,9 @@ class EnhancedSmartRouter:
     
     def __init__(
         self,
-        provider_registry: Optional[ProviderRegistryEnhanced] = None,
-        model_registry: Optional[ModelRegistry] = None,
-        health_tracker: Optional[ProviderHealthTracker] = None,
+        provider_registry: ProviderRegistryEnhanced | None = None,
+        model_registry: ModelRegistry | None = None,
+        health_tracker: ProviderHealthTracker | None = None,
         strategy: RoutingStrategy = RoutingStrategy.PRIORITY
     ):
         # Initialize registries if not provided
@@ -90,8 +90,8 @@ class EnhancedSmartRouter:
     def route_request(
         self,
         message: str,
-        preferred_provider: Optional[str] = None,
-        preferred_model: Optional[str] = None,
+        preferred_provider: str | None = None,
+        preferred_model: str | None = None,
         required_capabilities: List[str] = None
     ) -> Tuple[ProviderInterface, ModelInfo]:
         """
@@ -325,7 +325,7 @@ class EnhancedSmartRouter:
 
 
 # Global instance
-_enhanced_smart_router: Optional[EnhancedSmartRouter] = None
+_enhanced_smart_router: EnhancedSmartRouter | None = None
 
 
 def get_enhanced_smart_router() -> EnhancedSmartRouter:
@@ -338,8 +338,8 @@ def get_enhanced_smart_router() -> EnhancedSmartRouter:
 
 def route_llm_request(
     message: str,
-    preferred_provider: Optional[str] = None,
-    preferred_model: Optional[str] = None,
+    preferred_provider: str | None = None,
+    preferred_model: str | None = None,
     required_capabilities: List[str] = None
 ) -> Tuple[ProviderInterface, ModelInfo]:
     """
